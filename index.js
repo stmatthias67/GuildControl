@@ -19,6 +19,7 @@ const {
 } = require("discord.js");
 
 const mongoose = require("mongoose");
+const dns = require("dns");
 const fs = require("fs");
 const path = require("path");
 
@@ -46,6 +47,10 @@ const { logCriticalError } = require('./utils/errorLogger');
 // ─────────────────────────────────────────────────────────────
 // MongoDB verbinden
 // ─────────────────────────────────────────────────────────────
+// Unter Windows findet Node manchmal die DNS-Server nicht und fragt nur 127.0.0.1.
+// Dann scheitert die mongodb+srv-Adresse mit „querySrv ECONNREFUSED“.
+if (dns.getServers().every((server) => /^(127\.|\[?::1)/.test(server))) dns.setServers(['1.1.1.1', '8.8.8.8']);
+
 mongoose
   .connect(process.env.MONGO_URI)
   .then(() => console.log("✅ MongoDB verbunden"))
