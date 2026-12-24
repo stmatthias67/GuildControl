@@ -414,6 +414,8 @@ module.exports = {
   'Klicke unten, um dich zu bewerben.': 'Click below to apply.',
   'Bewirb dich jetzt über den Button unten!': 'Apply now with the button below!',
   'Jetzt bewerben': 'Apply now',
+  '🌐 Auf diesem Server bewirbst du dich über die Website.': '🌐 This server takes applications on the website.',
+  'Zur Bewerbungsseite': 'Open application page',
   '{} (Seite {})': '{} (page {})',
   'Termine vorschlagen': 'Propose dates',
   'Termine (TT.MM.JJJJ HH:MM, 1 pro Zeile)': 'Dates (DD.MM.YYYY HH:MM, 1 per line)',

@@ -10,6 +10,9 @@ const {
   PermissionFlagsBits,
   ChannelType,
   OverwriteType,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
 } = require('discord.js');
 
 const ApplicationConfig = require('../models/ApplicationConfig');
@@ -34,6 +37,8 @@ const {
   buildInterviewDecisionComponents,
   renderTemplatedMessage, // Neu importiert
 } = require('../utils/applicationBuilder');
+
+const WEB_URL = process.env.WEB_URL || 'https://guildcontrol.vercel.app';
 
 // In-Memory-Zwischenspeicher für laufende Mehrseiten-Bewerbungsentwürfe
 // (Antworten werden erst beim letzten Modal final in die DB geschrieben)
@@ -73,6 +78,17 @@ async function handleApplyButton(interaction, formId) {
   if (form.closed) {
     return interaction.reply({
       content: `🔒 Dieser Bereich ist aktuell geschlossen.\n**Grund:** ${form.closedReason || 'Kein Grund angegeben.'}`,
+      ephemeral: true,
+    });
+  }
+
+  // Entweder Website oder Discord: Der Button führt dann nur zur Bewerbungsseite
+  if (config.webEnabled) {
+    return interaction.reply({
+      content: '🌐 Auf diesem Server bewirbst du dich über die Website.',
+      components: [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setLabel('Zur Bewerbungsseite').setStyle(ButtonStyle.Link).setURL(`${WEB_URL}/apply/${interaction.guildId}`)
+      )],
       ephemeral: true,
     });
   }
@@ -139,7 +155,6 @@ async function handleApplicationModalSubmit(interaction) {
 
   if (page < totalPages) {
     // Nächste Seite anbieten
-    const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`application-nextpage-${formId}-${page + 1}-${draftId}`)

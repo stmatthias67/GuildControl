@@ -65,7 +65,7 @@ const ApplicationConfigSchema = new Schema({
   // Rollen-Keys aus GuildConfig.roles (NICHT native Discord-Rollen!) – dürfen Accept/Deny
   reviewerRoleKeys: { type: [String], default: [] },
   reviewerRoleIds: { type: [String], default: [] }, // beliebige Discord-Rollen
-  webEnabled: { type: Boolean, default: true }, // Bewerbungsseite /apply/<Server-ID>
+  webEnabled: { type: Boolean, default: true }, // true: nur über /apply/<Server-ID>, false: nur über den Button in Discord
 
   // Sperrfenster vor Termin-Start, in dem nicht mehr abgesagt werden kann (Minuten)
   cancelLockMinutes: { type: Number, default: 25, min: 0 },
