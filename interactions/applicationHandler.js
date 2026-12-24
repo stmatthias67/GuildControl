@@ -16,6 +16,9 @@ const ApplicationConfig = require('../models/ApplicationConfig');
 const Application = require('../models/Application');
 const BlockedApplicant = require('../models/BlockedApplicant');
 const GuildConfig = require('../models/GuildConfig');
+const { getTimeZone, enterGuild } = require('../utils/guildContext');
+const { zonedToDate } = require('../utils/zonedTime');
+const { logCriticalError } = require('../utils/errorLogger');
 
 const {
   buildApplicationModal,
@@ -41,15 +44,12 @@ function makeDraftId() {
 }
 
 async function hasReviewerRole(interaction, config) {
+  if (interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return true;
+  const roles = interaction.member.roles.cache;
+  if (config.reviewerRoleIds?.some((id) => roles.has(id))) return true;
   if (!config.reviewerRoleKeys?.length) return false;
   const guildConfig = await GuildConfig.findOne({ guildId: interaction.guildId });
-  if (!guildConfig?.roles) return false;
-
-  for (const key of config.reviewerRoleKeys) {
-    const roleId = guildConfig.roles[key];
-    if (roleId && interaction.member.roles.cache.has(roleId)) return true;
-  }
-  return false;
+  return config.reviewerRoleKeys.some((key) => guildConfig?.roles?.[key] && roles.has(guildConfig.roles[key]));
 }
 
 async function resolveRoleId(guildId, roleKey) {
@@ -131,7 +131,7 @@ async function handleApplicationModalSubmit(interaction) {
 
   const pageQuestions = form.questions.filter(q => q.page === page);
   for (const q of pageQuestions) {
-    const value = interaction.fields.getTextInputValue(q.id) || '';
+    const value = interaction.fields.getTextInputValue(q.id) || '–'; // leer lehnt das Schema ab
     draft.answers.push({ questionId: q.id, label: q.label, value });
   }
 
@@ -167,24 +167,7 @@ async function handleApplicationModalSubmit(interaction) {
 
   await interaction.editReply({ content: '✅ Deine Bewerbung wurde eingereicht! Du wirst benachrichtigt, sobald sie geprüft wurde.' });
 
-  // Review-Embed posten
-  if (config.reviewChannelId) {
-    try {
-      const channel = await interaction.client.channels.fetch(config.reviewChannelId);
-      const embed = buildReviewEmbed(application);
-      const components = buildReviewComponents(application);
-      
-      const extra = form.messages?.reviewChannel?.text || null;
-      const sendPayload = { embeds: [embed], components };
-      if (extra) sendPayload.content = extra;
-
-      const sent = await channel.send(sendPayload);
-      application.reviewMessageId = sent.id;
-      await application.save();
-    } catch (err) {
-      console.error('[applicationHandler] Fehler beim Posten ins Review-Channel:', err);
-    }
-  }
+  await postReviewMessage(interaction.client, application);
 }
 
 // Button "Weiter zu Seite X" -> öffnet nächstes Modal
@@ -230,10 +213,7 @@ async function handleReviewDecision(interaction, action, applicationId) {
     await application.save();
 
     await interaction.update({ embeds: [buildReviewEmbed(application)], components: buildReviewComponents(application) });
-    
-    const config2 = await ApplicationConfig.findOne({ guildId: application.guildId });
-    const form2 = config2?.forms.find(f => f.formId === application.formId);
-    await notifyApplicant(interaction.client, application, '❌ Deine Bewerbung wurde leider abgelehnt.', form2, 'denied');
+    await notifyDenied(interaction.client, application);
     return;
   }
 
@@ -249,12 +229,13 @@ async function handleProposeSlotsSubmit(interaction, applicationId) {
   const application = await Application.findById(applicationId);
   if (!application) return;
 
+  const timeZone = await getTimeZone(application.guildId);
   const raw = interaction.fields.getTextInputValue('slots');
   const lines = raw.split('\n').map(l => l.trim()).filter(Boolean);
 
   const slots = [];
   for (let i = 0; i < lines.length; i++) {
-    const dt = parseGermanDateTime(lines[i]);
+    const dt = parseGermanDateTime(lines[i], timeZone);
     if (dt) {
       slots.push({ id: `slot${i + 1}`, datetime: dt });
     }
@@ -272,31 +253,16 @@ async function handleProposeSlotsSubmit(interaction, applicationId) {
 
   await interaction.editReply({ embeds: [buildReviewEmbed(application)], components: [] });
 
-  // Bewerber per DM die Slots anbieten
-  const config3 = await ApplicationConfig.findOne({ guildId: application.guildId });
-  const form3 = config3?.forms.find(f => f.formId === application.formId);
-  try {
-    const user = await interaction.client.users.fetch(application.userId);
-    const acceptedMsg = renderTemplatedMessage(form3, 'accepted', '✅ Deine Bewerbung wurde angenommen! Bitte wähle einen Termin:');
-    await user.send(acceptedMsg);
-    await user.send({
-      embeds: [buildSlotChoiceEmbed(application)],
-      components: buildSlotChoiceComponents(application),
-    });
-  } catch (err) {
-    console.error('[applicationHandler] Konnte Bewerber keine DM senden (Termine):', err);
-  }
+  await offerSlots(interaction.client, application);
 }
 
-function parseGermanDateTime(str) {
-  // Format: TT.MM.JJJJ HH:MM
+/** Format: TT.MM.JJJJ HH:MM in der Zeitzone des Servers. null bei falschem Format oder vergangenem Termin. */
+function parseGermanDateTime(str, timeZone) {
   const match = str.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2}):(\d{2})$/);
   if (!match) return null;
   const [, day, month, year, hour, minute] = match.map(Number);
-  const date = new Date(year, month - 1, day, hour, minute, 0, 0);
-  if (isNaN(date.getTime())) return null;
-  if (date.getTime() < Date.now()) return null; // keine Termine in der Vergangenheit
-  return date;
+  const date = zonedToDate(year, month, day, hour, minute, timeZone);
+  return date && date.getTime() > Date.now() ? date : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -305,6 +271,7 @@ function parseGermanDateTime(str) {
 
 async function handleSlotChoice(interaction, applicationId) {
   const application = await Application.findById(applicationId);
+  if (application) enterGuild(application.guildId); // Die Auswahl kommt aus einer Direktnachricht
   if (!application || application.status !== 'scheduling') {
     return interaction.reply({ content: '⚠️ Dieser Termin-Vorschlag ist nicht mehr aktiv.', ephemeral: true });
   }
@@ -330,15 +297,7 @@ async function handleSlotChoice(interaction, applicationId) {
     components: buildAppointmentConfirmedComponents(application, config?.cancelLockMinutes ?? 25),
   });
 
-  // Reviewer ebenfalls benachrichtigen
-  try {
-    const reviewer = await interaction.client.users.fetch(application.reviewerId);
-    await reviewer.send({
-      embeds: [buildAppointmentConfirmedEmbed(application)],
-    });
-  } catch (err) {
-    console.error('[applicationHandler] Konnte Reviewer nicht benachrichtigen:', err);
-  }
+  await notifyReviewer(interaction.client, application);
 
   // Review-Embed im Channel aktualisieren
   await updateReviewMessage(interaction.client, application);
@@ -350,6 +309,7 @@ async function handleSlotChoice(interaction, applicationId) {
 
 async function handleCancelAppointment(interaction, applicationId) {
   const application = await Application.findById(applicationId);
+  if (application) enterGuild(application.guildId);
   if (!application || application.status !== 'scheduled') {
     return interaction.reply({ content: '⚠️ Dieser Termin kann nicht mehr abgesagt werden.', ephemeral: true });
   }
@@ -417,6 +377,7 @@ async function createInterviewChannel(client, application, guild) {
       type: ChannelType.GuildVoice,
       permissionOverwrites: [
         { id: everyoneId, deny: [PermissionFlagsBits.ViewChannel] },
+        { id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect, PermissionFlagsBits.SendMessages] },
         { id: application.userId, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect] },
         { id: application.reviewerId, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect] },
       ],
@@ -449,7 +410,7 @@ async function handleApplicantJoinedInterview(client, application) {
   try {
     const channel = await client.channels.fetch(application.interviewChannelId);
     await channel.send({
-      content: `<@${application.reviewerId}> ${application.userId === undefined ? '' : ''}Der Bewerber ist beigetreten. Bitte triff nach dem Gespräch eine Entscheidung:`,
+      content: `<@${application.reviewerId}> Der Bewerber ist beigetreten. Bitte triff nach dem Gespräch eine Entscheidung:`,
       components: buildInterviewDecisionComponents(application),
     });
   } catch (err) {
@@ -507,21 +468,24 @@ async function handleFinalDecision(interaction, action, applicationId) {
     application.status = 'hired';
     await application.save();
 
-    // Test-Rolle vergeben
-    if (form?.targetTestRoleKey) {
-      const roleId = await resolveRoleId(application.guildId, form.targetTestRoleKey);
-      if (roleId) {
-        try {
-          const guild = await interaction.client.guilds.fetch(application.guildId);
-          const member = await guild.members.fetch(application.userId);
-          await member.roles.add(roleId);
-        } catch (err) {
-          console.error('[applicationHandler] Fehler beim Vergeben der Test-Rolle:', err);
-        }
+    // Beliebige Rolle aus dem Formular, sonst die Test-Rolle des Teams
+    const roleId = form?.targetRoleId || await resolveRoleId(application.guildId, form?.targetTestRoleKey);
+    let roleGiven = false;
+    if (roleId) {
+      try {
+        const guild = await interaction.client.guilds.fetch(application.guildId);
+        const member = await guild.members.fetch(application.userId);
+        await member.roles.add(roleId);
+        roleGiven = true;
+      } catch (err) {
+        logCriticalError('applicationHandler.giveRole', err, { guildId: application.guildId, roleId });
       }
     }
 
-    await interaction.update({ content: '✅ Bewerber wurde eingestellt und hat die Test-Rolle erhalten.', embeds: [], components: [] });
+    const content = !roleId ? '✅ Bewerber wurde angenommen.'
+      : roleGiven ? '✅ Bewerber wurde angenommen und hat die Rolle erhalten.'
+        : '⚠️ Bewerber wurde angenommen, aber die Rolle ließ sich nicht vergeben. Bitte von Hand nachholen.';
+    await interaction.update({ content, embeds: [], components: [] });
     await notifyApplicant(interaction.client, application, `🎉 Herzlichen Glückwunsch! Du wurdest für **${application.formLabel}** angenommen.`, form, 'hired');
   } else {
     application.status = 'rejected';
@@ -553,6 +517,78 @@ async function notifyApplicant(client, application, fallbackText, form = null, s
   }
 }
 
+async function getForm(application) {
+  const config = await ApplicationConfig.findOne({ guildId: application.guildId });
+  return { config, form: config?.forms.find((f) => f.formId === application.formId) };
+}
+
+async function notifyDenied(client, application) {
+  const { form } = await getForm(application);
+  await notifyApplicant(client, application, '❌ Deine Bewerbung wurde leider abgelehnt.', form, 'denied');
+}
+
+/** Bietet dem Bewerber die vorgeschlagenen Termine per Direktnachricht an. */
+async function offerSlots(client, application) {
+  const { form } = await getForm(application);
+  try {
+    const user = await client.users.fetch(application.userId);
+    await user.send(renderTemplatedMessage(form, 'accepted', '✅ Deine Bewerbung wurde angenommen! Bitte wähle einen Termin:'));
+    await user.send({
+      embeds: [buildSlotChoiceEmbed(application)],
+      components: buildSlotChoiceComponents(application, await getTimeZone(application.guildId)),
+    });
+  } catch (err) {
+    console.error('[applicationHandler] Konnte Bewerber keine DM senden (Termine):', err);
+  }
+}
+
+async function notifyReviewer(client, application) {
+  try {
+    const reviewer = await client.users.fetch(application.reviewerId);
+    await reviewer.send({ embeds: [buildAppointmentConfirmedEmbed(application)] });
+  } catch (err) {
+    console.error('[applicationHandler] Konnte Reviewer nicht benachrichtigen:', err);
+  }
+}
+
+/** Der Bewerber hat den Termin auf der Website gewählt: Bestätigung mit Absage-Button per Direktnachricht. */
+async function confirmWebAppointment(client, application) {
+  const { config } = await getForm(application);
+  await notifyApplicant(client, application, {
+    embeds: [buildAppointmentConfirmedEmbed(application)],
+    components: buildAppointmentConfirmedComponents(application, config?.cancelLockMinutes ?? 25),
+  });
+  await notifyReviewer(client, application);
+}
+
+/** Postet eine neue Bewerbung in den Review-Channel. */
+async function postReviewMessage(client, application) {
+  const { config, form } = await getForm(application);
+  if (!config?.reviewChannelId) return;
+  try {
+    const channel = await client.channels.fetch(config.reviewChannelId);
+    const extra = form?.messages?.reviewChannel?.text;
+    const sent = await channel.send({
+      ...(extra && { content: extra }),
+      embeds: [buildReviewEmbed(application)],
+      components: buildReviewComponents(application),
+    });
+    application.reviewMessageId = sent.id;
+    await application.save();
+  } catch (err) {
+    logCriticalError('applicationHandler.postReview', err, { guildId: application.guildId });
+  }
+}
+
+/** Zieht in Discord nach, was auf der Website passiert ist: neue Bewerbung, Ablehnung, Terminvorschläge oder Terminwahl. */
+async function syncFromWeb(client, application) {
+  if (application.reviewMessageId) await updateReviewMessage(client, application);
+  else await postReviewMessage(client, application);
+  if (application.status === 'denied') await notifyDenied(client, application);
+  if (application.status === 'scheduling') await offerSlots(client, application);
+  if (application.status === 'scheduled') await confirmWebAppointment(client, application);
+}
+
 async function updateReviewMessage(client, application) {
   const config = await ApplicationConfig.findOne({ guildId: application.guildId });
   if (!config?.reviewChannelId || !application.reviewMessageId) return;
@@ -577,6 +613,8 @@ async function cleanupInterviewChannel(client, application) {
 }
 
 module.exports = {
+  syncFromWeb,
+  parseGermanDateTime,
   handleApplyButton,
   handleApplicationModalSubmit,
   handleNextPageButton,

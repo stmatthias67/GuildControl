@@ -11,6 +11,7 @@ const { EmbedBuilder, PermissionFlagsBits } = require('discord.js');
 const EngagementConfig = require('../models/EngagementConfig');
 const User = require('../models/User');
 const { COLORS } = require('./uiTheme');
+const { every } = require('./scheduler');
 const { logCatch, logCriticalError } = require('./errorLogger');
 
 const GIVEAWAY_EMOJI = '🎉';
@@ -173,22 +174,8 @@ async function runTick(client, now = new Date()) {
   }
 }
 
-function initEngagementScheduler(client) {
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
-    try {
-      await runTick(client);
-    } catch (err) {
-      logCriticalError('engagement.tick', err);
-    } finally {
-      running = false;
-    }
-  };
-  tick(); // direkt nach dem Start nachholen, was während der Auszeit abgelaufen ist
-  setInterval(tick, TICK_MS);
-}
+// Läuft sofort los und holt nach, was während einer Auszeit abgelaufen ist.
+const initEngagementScheduler = (client) => every(TICK_MS, 'engagement.tick', () => runTick(client));
 
 module.exports = {
   GIVEAWAY_EMOJI, getEngagement, isManager, savePoll, saveGiveaway,

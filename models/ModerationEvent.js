@@ -3,7 +3,7 @@ const mongoose = require("mongoose");
 // Unveränderliches Protokoll aller Moderationsaktionen. Schema identisch in WEB lib/models/ModerationEvent.ts.
 const moderationEventSchema = new mongoose.Schema({
   guildId:  { type: String, required: true },
-  type:     { type: String, required: true, enum: ["warn", "pardon", "ban", "unban", "kick", "mute", "unmute", "clear"] },
+  type:     { type: String, required: true, enum: ["warn", "pardon", "ban", "unban", "kick", "mute", "unmute", "clear", "protection"] },
   actorId:  { type: String, required: true },
   targetId: { type: String, default: null },
   reason:   { type: String, default: "" },

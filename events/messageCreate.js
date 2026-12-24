@@ -22,6 +22,8 @@ const {
   checkMentions,
   checkCaps,
 } = require('../utils/securityManager');
+const { checkContent } = require('../utils/contentFilter');
+const { countMessage } = require('../utils/dailyStats');
 const { handleMessage } = require('../utils/customCommands');
 const { logCatch, logCriticalError } = require('../utils/errorLogger');
 
@@ -32,8 +34,11 @@ module.exports = {
     // Bots & DMs ignorieren
     if (message.author.bot || !message.guild) return;
 
+    countMessage(message.guild.id);
+
     // ── AutoMod ──────────────────────────────────────────────────────────────
     try {
+      if (await checkContent(message))  return;
       if (await checkSpam(message))     return;
       if (await checkLinks(message))    return;
       if (await checkMentions(message)) return;

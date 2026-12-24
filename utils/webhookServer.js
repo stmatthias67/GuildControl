@@ -14,6 +14,7 @@
 const express = require('express');
 const { fullSyncGuild } = require('./statsUpdater');
 const { syncGuildCommands } = require('./customCommands');
+const { loadInvites } = require('./invites');
 const { activateLockdown, liftLockdown } = require('./securityManager');
 const { createTeamRoles } = require('./teamRoles');
 const { logCriticalError } = require('./errorLogger');
@@ -64,6 +65,10 @@ function startWebhookServer(client) {
 
         case 'custom-commands':
           result = await syncGuildCommands(client, guildId);
+          break;
+
+        case 'invites':
+          await loadInvites(await client.guilds.fetch(guildId));
           break;
 
         default:

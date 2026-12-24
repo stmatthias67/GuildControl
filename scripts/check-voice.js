@@ -25,7 +25,7 @@ async function main() {
 
   const { isWithinSupportWindow } = require('../events/voiceStateUpdate');
   const config = { supportWindows: [{ dayOfWeek: 1, startMinute: 600, endMinute: 1320 }] }; // Montag 10–22 Uhr
-  const within = iso => isWithinSupportWindow(config, new Date(iso));
+  const within = iso => isWithinSupportWindow(config, 'Europe/Berlin', new Date(iso));
   assert.strictEqual(within('2026-01-05T09:00:00Z'), true);  // Winter: 10:00
   assert.strictEqual(within('2026-01-05T08:59:00Z'), false);
   assert.strictEqual(within('2026-07-06T08:00:00Z'), true);  // Sommer: 10:00

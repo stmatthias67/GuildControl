@@ -61,7 +61,7 @@ module.exports = {
       return interaction.reply({ content: '❌ Du kannst dich nicht selbst muten.', ephemeral: true });
     }
 
-    if (target.roles.highest.position >= interaction.member.roles.highest.position) {
+    if (interaction.guild.ownerId !== interaction.user.id && target.roles.highest.position >= interaction.member.roles.highest.position) {
       return interaction.reply({
         content: '❌ Du kannst diesen Benutzer nicht muten, da er eine höhere oder gleiche Rolle hat.',
         ephemeral: true,

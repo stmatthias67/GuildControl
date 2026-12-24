@@ -77,24 +77,9 @@ function cleanSpamTracker(guildId, userId, intervalMs) {
 }
 
 // ── Raid-Tracking (In-Memory) ─────────────────────────────────────────────────
-// Map: guildId → [timestamps of joins]
-const raidTracker = new Map();
-
-function trackJoin(guildId) {
-  const now  = Date.now();
-  const prev = raidTracker.get(guildId) || [];
-  const next = [...prev, now];
-  raidTracker.set(guildId, next);
-  return next;
-}
-
-function cleanRaidTracker(guildId, intervalMs) {
-  const now  = Date.now();
-  const prev = raidTracker.get(guildId) || [];
-  const next = prev.filter(t => now - t < intervalMs * 1000);
-  raidTracker.set(guildId, next);
-  return next;
-}
+const recentJoins = new Map(); // guildId → [{ member, time }]
+const raidUntil   = new Map(); // guildId → solange gilt jeder Beitritt als Teil des Raids
+const RAID_COOLDOWN_MS = 60_000;
 
 // ── Bypass-Prüfung ────────────────────────────────────────────────────────────
 
@@ -133,7 +118,12 @@ async function applyPunishment(member, punishment, reason, cfg) {
 
       case "mute": {
         const muteRoleId = cfg.roles?.muteRoleId;
-        if (!muteRoleId) break;
+        if (!muteRoleId) {
+          // Ohne Mute-Rolle der eingebaute Timeout von Discord, höchstens 28 Tage
+          const minutes = Math.min(punishment.duration || 10, 28 * 24 * 60);
+          await member.timeout(minutes * 60_000, reason).catch(autoModCatch('securityManager.timeout', member.guild.id));
+          break;
+        }
         await member.roles.add(muteRoleId, reason).catch(autoModCatch('securityManager.add', member.guild.id));
 
         // Automatisch wieder entmuten nach duration Minuten
@@ -228,7 +218,8 @@ async function checkSpam(message) {
 
 // ── LINK CHECK ────────────────────────────────────────────────────────────────
 
-const INVITE_REGEX = /discord(?:\.gg|\.com\/invite|app\.com\/invite)\/[a-zA-Z0-9-]+/gi;
+// Ohne g-Flag: test() merkt sich sonst die Position und lässt jede zweite Einladung durch.
+const INVITE_REGEX = /discord(?:\.gg|\.com\/invite|app\.com\/invite)\/[a-zA-Z0-9-]+/i;
 const LINK_REGEX   = /https?:\/\/[^\s]+/gi;
 
 /**
@@ -368,7 +359,7 @@ async function checkCaps(message) {
  * Wird bei guildMemberAdd aufgerufen.
  * Erkennt Raids anhand der Join-Rate.
  * @param {GuildMember} member
- * @returns {boolean} true wenn Raid erkannt
+ * @returns {boolean} true wenn eingegriffen wurde (nicht bei „nur melden“)
  */
 async function checkRaid(member) {
   const { guild } = member;
@@ -377,40 +368,50 @@ async function checkRaid(member) {
 
   const threshold = cfg.antiRaid.joinThreshold || 10;
   const interval  = cfg.antiRaid.joinInterval  || 10; // Sekunden
+  const action    = cfg.antiRaid.action || "log";
+  const now       = Date.now();
 
-  trackJoin(guild.id);
-  const joins = cleanRaidTracker(guild.id, interval);
+  // Der Raid läuft noch: Nachzügler sofort behandeln, ohne jedes Mal neu zu melden
+  if (raidUntil.get(guild.id) > now) {
+    raidUntil.set(guild.id, now + RAID_COOLDOWN_MS);
+    await removeRaider(member, action);
+    return action !== "log";
+  }
 
+  const joins = (recentJoins.get(guild.id) || []).filter(j => now - j.time < interval * 1000);
+  joins.push({ member, time: now });
+  recentJoins.set(guild.id, joins);
   if (joins.length < threshold) return false;
 
-  // Raid erkannt!
-  raidTracker.delete(guild.id); // Reset
+  // Raid erkannt! Auch alle behandeln, die vor dem Auslöser im Zeitfenster beigetreten sind.
+  recentJoins.delete(guild.id);
+  raidUntil.set(guild.id, now + RAID_COOLDOWN_MS);
 
   await logSecurityEvent(guild, cfg, {
     title: "🚨 RAID ERKANNT",
     description: `**${joins.length}** Joins innerhalb von **${interval}s** erkannt!`,
     color: 0xed4245,
     fields: [
-      { name: "Aktion",    value: cfg.antiRaid.action || "kick", inline: true },
+      { name: "Aktion",    value: action === "log" ? "nur melden" : action, inline: true },
       { name: "Joins",     value: `${joins.length}`,             inline: true },
       { name: "Zeitfenster", value: `${interval}s`,              inline: true },
     ]
   });
 
-  // Aktion ausführen
-  const action = cfg.antiRaid.action || "kick";
-
-  if (action === "lockdown" || cfg.antiRaid.autoLockdown) {
+  if (action === "lockdown" || (cfg.antiRaid.autoLockdown && action !== "log")) {
     await activateLockdown(guild, guild.client.user.id, "AutoMod: Raid erkannt");
   }
+  await Promise.all(joins.map(j => removeRaider(j.member, action)));
 
+  return action !== "log";
+}
+
+async function removeRaider(member, action) {
   if (action === "kick") {
     await member.kick("AutoMod: Raid erkannt").catch(autoModCatch('securityManager.kick', member.guild.id));
   } else if (action === "ban") {
     await member.ban({ reason: "AutoMod: Raid erkannt", deleteMessageSeconds: 0 }).catch(autoModCatch('securityManager.ban', member.guild.id));
   }
-
-  return true;
 }
 
 // ── LOCKDOWN ──────────────────────────────────────────────────────────────────
@@ -519,6 +520,7 @@ async function liftLockdown(guild, liftedById) {
 
 module.exports = {
   autoModCatch,
+  hasBypass,
   getConfig,
   clearCache,
   checkSpam,

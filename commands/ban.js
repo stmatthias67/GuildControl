@@ -48,7 +48,7 @@ module.exports = {
         });
       }
 
-      if (target.roles.highest.position >= interaction.member.roles.highest.position) {
+      if (interaction.guild.ownerId !== interaction.user.id && target.roles.highest.position >= interaction.member.roles.highest.position) {
         return interaction.reply({
           content: '❌ Du kannst diesen Benutzer nicht bannen, da er eine höhere oder gleiche Rolle hat.',
           ephemeral: true,

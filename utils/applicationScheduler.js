@@ -2,50 +2,58 @@
 
 /**
  * applicationScheduler.js
- * Periodischer Check (alle 60 Sekunden):
+ * Periodischer Check (alle 30 Sekunden):
  * - Erstellt zum Terminzeitpunkt den Interview-Voice-Channel.
+ * - Zieht Bewerbungen und Entscheidungen von der Website in Discord nach.
  * Start via initApplicationScheduler(client) einmalig in index.js.
  */
 
 const Application = require('../models/Application');
-const { createInterviewChannel } = require('../interactions/applicationHandler');
+const { createInterviewChannel, syncFromWeb } = require('../interactions/applicationHandler');
+const { runInGuild } = require('./guildContext');
+const { every } = require('./scheduler');
+const { logCriticalError } = require('./errorLogger');
 
-const CHECK_INTERVAL_MS = 60 * 1000;
-let intervalHandle = null;
+const CHECK_INTERVAL_MS = 30 * 1000;
+const LATE_MS = 15 * 60 * 1000; // so spät wird ein Termin nach einem Ausfall noch nachgeholt
 
 async function checkDueInterviews(client) {
   const now = new Date();
-  const windowStart = new Date(now.getTime() - 60 * 1000); // Toleranzfenster, falls der Tick mal aussetzt
-
   const dueApplications = await Application.find({
     status: 'scheduled',
-    interviewAt: { $lte: now, $gte: windowStart },
+    interviewAt: { $lte: now, $gte: new Date(now.getTime() - LATE_MS) },
     interviewChannelId: null,
   });
 
   for (const application of dueApplications) {
     try {
       const guild = await client.guilds.fetch(application.guildId);
-      await createInterviewChannel(client, application, guild);
+      await runInGuild(guild.id, () => createInterviewChannel(client, application, guild));
     } catch (err) {
       console.error('[applicationScheduler] Fehler beim Erstellen des Interview-Channels:', err);
     }
   }
 }
 
-function initApplicationScheduler(client) {
-  if (intervalHandle) return; // schon gestartet
-  intervalHandle = setInterval(() => {
-    checkDueInterviews(client).catch(err => console.error('[applicationScheduler] Tick-Fehler:', err));
-  }, CHECK_INTERVAL_MS);
-  console.log('[applicationScheduler] Gestartet (Intervall: 60s)');
-}
-
-function stopApplicationScheduler() {
-  if (intervalHandle) {
-    clearInterval(intervalHandle);
-    intervalHandle = null;
+async function syncWebApplications(client) {
+  for (const application of await Application.find({ syncPending: true }).limit(50)) {
+    try {
+      if (client.guilds.cache.has(application.guildId)) {
+        await runInGuild(application.guildId, () => syncFromWeb(client, application));
+      }
+      // Nur abhaken, wenn seit dem Lesen nichts Neues dazukam
+      await Application.updateOne({ _id: application._id, updatedAt: application.updatedAt }, { $set: { syncPending: false } });
+    } catch (err) {
+      logCriticalError('applicationScheduler.syncWeb', err, { guildId: application.guildId, id: String(application._id) });
+    }
   }
 }
 
-module.exports = { initApplicationScheduler, stopApplicationScheduler };
+function initApplicationScheduler(client) {
+  every(CHECK_INTERVAL_MS, 'applicationScheduler', async () => {
+    await checkDueInterviews(client);
+    await syncWebApplications(client);
+  });
+}
+
+module.exports = { initApplicationScheduler, syncWebApplications };

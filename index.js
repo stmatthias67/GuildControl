@@ -30,6 +30,16 @@ const { startWebhookServer } = require('./utils/webhookServer');
 const { initEngagementScheduler } = require('./utils/engagement');
 const { handleSlash, syncAllGuildCommands } = require('./utils/customCommands');
 const { cleanupTempChannels } = require('./utils/tempVoice');
+const { initPendingRoles } = require('./utils/welcome');
+const { initHeartbeat } = require('./utils/heartbeat');
+const { initRetention } = require('./utils/retention');
+const { initScamList } = require('./utils/contentFilter');
+const { initDailyStats } = require('./utils/dailyStats');
+const { initWeeklyReport } = require('./utils/weeklyReport');
+const { initInvites } = require('./utils/invites');
+const { initReportSync } = require('./utils/reports');
+const { patchRest, runInGuild, guildIdOf } = require('./utils/guildContext');
+const { localizeCommand } = require('./utils/i18n');
 require('./models/StatsConfig');
 
 const { logCriticalError } = require('./utils/errorLogger');
@@ -75,8 +85,11 @@ const client = new Client({
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.GuildMembers,
     GatewayIntentBits.GuildVoiceStates,
+    GatewayIntentBits.GuildInvites, // Einladungs-Tracking
+    GatewayIntentBits.GuildModeration, // Audit-Log für den Server-Schutz
   ],
 });
+patchRest(client); // Sprache und Embed-Farbe je Server
 
 // ─────────────────────────────────────────────────────────────
 // Commands laden
@@ -110,11 +123,9 @@ if (fs.existsSync(eventsPath)) {
       console.warn(`⚠️ ${file} ist kein gültiges Event`);
       continue;
     }
-    if (event.once) {
-      client.once(event.name, (...args) => event.execute(...args, client));
-    } else {
-      client.on(event.name, (...args) => event.execute(...args, client));
-    }
+    const run = (...args) => runInGuild(guildIdOf(args), () => event.execute(...args, client));
+    if (event.once) client.once(event.name, run);
+    else client.on(event.name, run);
     console.log(`📡 [EVT] ${event.name} geladen`);
   }
 }
@@ -128,7 +139,7 @@ client.once("ready", async () => {
 
   try {
     const rest = new REST({ version: "10" }).setToken(process.env.TOKEN);
-    const commandData = [...client.commands.values()].map((cmd) => cmd.data.toJSON());
+    const commandData = [...client.commands.values()].map((cmd) => localizeCommand(cmd.data.toJSON()));
     await rest.put(Routes.applicationCommands(client.user.id), { body: commandData });
     console.log(`✅ ${commandData.length} Slash Command(s) registriert`);
   } catch (err) {
@@ -139,6 +150,14 @@ client.once("ready", async () => {
   initStatsUpdater(client);
   startWebhookServer(client);
   initEngagementScheduler(client);
+  initPendingRoles(client);
+  initRetention();
+  initScamList();
+  initDailyStats();
+  initWeeklyReport(client);
+  initReportSync(client);
+  initHeartbeat(client).catch((err) => logCriticalError('heartbeat.init', err));
+  initInvites(client).catch((err) => logCriticalError('invites.init', err));
   cleanupTempChannels(client).catch((err) => logCriticalError('tempVoice.cleanup', err));
   syncAllGuildCommands(client).catch((err) => logCriticalError('customCommands.syncAll', err));
 });
@@ -146,9 +165,11 @@ client.once("ready", async () => {
 // ─────────────────────────────────────────────────────────────
 // Interaction Handler
 // ─────────────────────────────────────────────────────────────
-client.on("interactionCreate", async (interaction) => {
+client.on("interactionCreate", (interaction) => runInGuild(interaction.guildId, () => handleInteraction(interaction)));
+
+async function handleInteraction(interaction) {
   // ── Slash Commands ──────────────────────────────────────────────────────────
-  if (interaction.isChatInputCommand()) {
+  if (interaction.isCommand()) { // auch „Nachricht melden“ im Rechtsklick-Menü
     console.log("➡️ Command bekommen:", interaction.commandName);
     const command = client.commands.get(interaction.commandName);
     try {
@@ -179,7 +200,7 @@ client.on("interactionCreate", async (interaction) => {
   ) {
     await routeComponentInteraction(interaction, client);
   }
-});
+}
 
 // ─────────────────────────────────────────────────────────────
 // Login

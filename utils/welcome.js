@@ -8,9 +8,11 @@
 const WelcomeConfig = require('../models/WelcomeConfig');
 const { fillPlaceholders, buildEmbed } = require('./messageTemplate');
 const { isAutoAssignable } = require('./autoRole');
+const PendingRole = require('../models/PendingRole');
+const { every } = require('./scheduler');
 const { logCatch } = require('./errorLogger');
 
-const MAX_TIMEOUT_MS = 2 ** 31 - 1; // darüber würde setTimeout sofort auslösen
+const ROLE_CHECK_MS = 15_000;
 
 function buildMessage(section, vars, avatarUrl) {
   const embed = section.embed?.enabled
@@ -51,8 +53,7 @@ async function handleJoin(member) {
   };
 
   for (const { roleId, delay } of welcome.autoRoles ?? []) {
-    // shortcut: Verzögerte Rollen gehen bei einem Neustart verloren, bei langen Verzögerungen in der DB vormerken.
-    if (delay > 0) setTimeout(() => addAutoRole(member, roleId), Math.min(delay * 1000, MAX_TIMEOUT_MS));
+    if (delay > 0) await PendingRole.create({ guildId: member.guild.id, userId: member.id, roleId, runAt: new Date(Date.now() + delay * 1000) });
     else await addAutoRole(member, roleId);
   }
 
@@ -62,6 +63,23 @@ async function handleJoin(member) {
     await member.send(fillPlaceholders(welcome.dm.message, vars)).catch(logCatch('welcome.dm')); // DMs dürfen gesperrt sein
   }
 }
+
+/** Vergibt fällige Auto-Rollen mit Wartezeit, auch die aus der Zeit vor einem Neustart. */
+async function assignDueRoles(client) {
+  for (const due of await PendingRole.find({ runAt: { $lte: new Date() } }).limit(200).lean()) {
+    const guild = client.guilds.cache.get(due.guildId);
+    if (guild && !guild.available) continue; // Discord-Störung: später noch einmal
+    try {
+      if (guild) await addAutoRole(await guild.members.fetch(due.userId), due.roleId);
+    } catch (err) {
+      logCatch('welcome.pendingRole')(err);
+      if (err.code !== 10007) continue; // 10007 = Mitglied ist weg, alles andere später noch einmal
+    }
+    await PendingRole.deleteOne({ _id: due._id });
+  }
+}
+
+const initPendingRoles = (client) => every(ROLE_CHECK_MS, 'welcome.pendingRoles', () => assignDueRoles(client));
 
 async function handleLeave(member) {
   if (member.user.bot) return;
@@ -78,4 +96,4 @@ async function handleLeave(member) {
   await sendTo(member.guild, cfg.farewell.channelId, buildMessage(cfg.farewell, vars), member.id);
 }
 
-module.exports = { handleJoin, handleLeave, buildMessage };
+module.exports = { handleJoin, handleLeave, buildMessage, assignDueRoles, initPendingRoles };

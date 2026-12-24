@@ -17,20 +17,17 @@ const SupportCase = require('../models/SupportCase');
 const { playSoundInChannel, playSequenceInChannel, stopPlayback } = require('../utils/voicePlayback');
 const { logCriticalError } = require('../utils/errorLogger');
 const { generateCaseId, buildSupportCaseText, buildSupportCaseComponents } = require('../utils/voiceBuilder');
+const { getTimeZone } = require('../utils/guildContext');
+const { zonedParts } = require('../utils/zonedTime');
 const { handleUserLeftWaitingRoom } = require('../interactions/supportCaseHandler');
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-// shortcut: feste Zeitzone, sobald Server außerhalb von DE/AT/CH dazukommen im Web einstellbar machen
-const TIME_ZONE = 'Europe/Berlin';
-
-function isWithinSupportWindow(config, now = new Date()) {
-  // Nicht die Serverzeit nehmen: Hoster laufen meist auf UTC
-  const local = new Date(now.toLocaleString('en-US', { timeZone: TIME_ZONE }));
-  const dayOfWeek = local.getDay();
-  const minuteOfDay = local.getHours() * 60 + local.getMinutes();
+function isWithinSupportWindow(config, timeZone, now = new Date()) {
+  const { weekday: dayOfWeek, hour, minute } = zonedParts(now, timeZone);
+  const minuteOfDay = hour * 60 + minute;
 
   return config.supportWindows.some(w =>
     w.dayOfWeek === dayOfWeek && minuteOfDay >= w.startMinute && minuteOfDay < w.endMinute
@@ -51,7 +48,7 @@ async function handleWaitingRoomJoin(newState) {
 
   const channel = newState.channel;
 
-  if (isWithinSupportWindow(voiceConfig)) {
+  if (isWithinSupportWindow(voiceConfig, await getTimeZone(newState.guild.id))) {
     // Erst das Team benachrichtigen: die Sound-Sequenz dauert rund 10 Minuten
     if (voiceConfig.notifyChannelId && voiceConfig.notifyRoleKeys?.length) {
       try {

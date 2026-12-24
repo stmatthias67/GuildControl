@@ -69,7 +69,7 @@ module.exports = {
     }
     embed.setTitle(title)
       .setColor(delta < 0 ? COLORS.danger : COLORS.success)
-      .setDescription(`${delta < 0 ? 'Erwischt! Strafe:' : 'Du bekommst'} ${money(Math.abs(delta))}\nKontostand: ${money(result.balance)}`);
+      .setDescription((delta < 0 ? `Erwischt! Strafe: ${money(-delta)}` : `Du bekommst ${money(delta)}`) + `\nKontostand: ${money(result.balance)}`);
     return interaction.editReply({ embeds: [embed] });
   },
 };

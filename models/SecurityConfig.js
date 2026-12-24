@@ -51,6 +51,31 @@ const CapsSchema = new Schema({
   punishment: { type: PunishmentSchema, default: () => ({}) },
 }, { _id: false });
 
+// ── Wort-Filter ───────────────────────────────────────────────────────────────
+const WordsSchema = new Schema({
+  enabled:    { type: Boolean, default: false },
+  list:       { type: [String], default: [] }, // "wort" = ganzes Wort, "wort*" = auch als Wortanfang
+  punishment: { type: PunishmentSchema, default: () => ({}) },
+}, { _id: false });
+
+// ── Anti-Phishing ─────────────────────────────────────────────────────────────
+const PhishingSchema = new Schema({
+  enabled:        { type: Boolean, default: false },
+  blockedDomains: { type: [String], default: [] }, // zusätzlich zur öffentlichen Liste
+  punishment:     { type: PunishmentSchema, default: () => ({}) },
+}, { _id: false });
+
+// ── Schutz vor fremden Webhooks, Bots und Massen-Aktionen ─────────────────────
+// log = nur protokollieren, active = eingreifen
+const GUARD_MODES = ["off", "log", "active"];
+const GuardSchema = new Schema({
+  webhooks:       { type: String, enum: GUARD_MODES, default: "off" },
+  bots:           { type: String, enum: GUARD_MODES, default: "off" },
+  nuke:           { type: String, enum: GUARD_MODES, default: "off" },
+  nukeMaxActions: { type: Number, default: 5 },  // so viele Löschungen/Banns/Kicks ...
+  nukeInterval:   { type: Number, default: 60 }, // ... in so vielen Sekunden
+}, { _id: false });
+
 // ── Verification System ───────────────────────────────────────────────────────
 const VerificationSchema = new Schema({
   enabled:         { type: Boolean, default: false },
@@ -66,7 +91,7 @@ const AntiRaidSchema = new Schema({
   enabled:         { type: Boolean, default: false },
   joinThreshold:   { type: Number, default: 10 }, // Joins innerhalb von...
   joinInterval:    { type: Number, default: 10 }, // ...Sekunden
-  action:          { type: String, enum: ["kick", "ban", "lockdown"], default: "kick" },
+  action:          { type: String, enum: ["log", "kick", "ban", "lockdown"], default: "log" },
   // Automatischer Lockdown
   autoLockdown:    { type: Boolean, default: false },
 }, { _id: false });
@@ -107,6 +132,9 @@ const SecurityConfigSchema = new Schema(
     links:    { type: LinkSchema,   default: () => ({}) },
     mentions: { type: MentionSchema, default: () => ({}) },
     caps:     { type: CapsSchema,   default: () => ({}) },
+    words:    { type: WordsSchema,    default: () => ({}) },
+    phishing: { type: PhishingSchema, default: () => ({}) },
+    guard:    { type: GuardSchema,    default: () => ({}) },
 
     // ── Systeme ───────────────────────────────────────────────────────────────
     verification: { type: VerificationSchema, default: () => ({}) },

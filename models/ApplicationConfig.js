@@ -35,6 +35,7 @@ const FormSchema = new Schema({
 
   // Rollen-Key aus GuildConfig.roles – wird NACH erfolgreichem Gespräch + Admin-Bestätigung vergeben
   targetTestRoleKey: { type: String, default: null },
+  targetRoleId: { type: String, default: null }, // beliebige Discord-Rolle, geht vor targetTestRoleKey
 
   questions: { type: [QuestionSchema], default: [] },
 
@@ -63,6 +64,8 @@ const ApplicationConfigSchema = new Schema({
 
   // Rollen-Keys aus GuildConfig.roles (NICHT native Discord-Rollen!) – dürfen Accept/Deny
   reviewerRoleKeys: { type: [String], default: [] },
+  reviewerRoleIds: { type: [String], default: [] }, // beliebige Discord-Rollen
+  webEnabled: { type: Boolean, default: true }, // Bewerbungsseite /apply/<Server-ID>
 
   // Sperrfenster vor Termin-Start, in dem nicht mehr abgesagt werden kann (Minuten)
   cancelLockMinutes: { type: Number, default: 25, min: 0 },

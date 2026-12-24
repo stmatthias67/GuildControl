@@ -19,6 +19,7 @@ const supportCaseHandler = require('./supportCaseHandler');
 const suggestCommand = require('../commands/suggest');
 const embedCommand = require('../commands/embed');
 const casinoCommand = require('../commands/casino');
+const { handleReportInteraction } = require('../utils/reports');
 
 const { logCriticalError } = require('../utils/errorLogger');
 // ---------------------------------------------------------------------------
@@ -166,6 +167,12 @@ const ROUTES = [
     matches: (id) => id.startsWith('casino_'),
     handle: (interaction) => casinoCommand.handleButton(interaction),
     errorLabel: 'Casino',
+  },
+  {
+    name: 'report',
+    matches: (id) => id.startsWith('report_'),
+    handle: (interaction) => handleReportInteraction(interaction),
+    errorLabel: 'Meldungs-System',
   },
 ];
 

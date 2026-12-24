@@ -93,6 +93,21 @@ const GuildConfigSchema = new Schema(
       onlineCountChannelId: { type: String, default: null },
       boostCountChannelId:  { type: String, default: null },
     },
+    // Allgemeine Einstellungen (Dashboard: Einstellungen)
+    settings: {
+      embedColor: { type: String, default: null }, // "#rrggbb", null = Standardblau
+      timezone: { type: String, default: 'Europe/Berlin' },
+      language: { type: String, enum: ['de', 'en'], default: 'de' },
+    },
+    // Aufbewahrung in Tagen, 0 = nie löschen
+    retention: {
+      moderationDays: { type: Number, default: 0 },
+      ticketDays: { type: Number, default: 0 },
+      applicationDays: { type: Number, default: 0 },
+      reportDays: { type: Number, default: 0 },
+      changeLogDays: { type: Number, default: 0 },
+      leaverDays: { type: Number, default: 0 },
+    },
   },
   { timestamps: true }
 );

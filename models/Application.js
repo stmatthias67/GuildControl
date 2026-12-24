@@ -26,6 +26,8 @@ const ApplicationSchema = new Schema({
 
   answers: { type: [AnswerSchema], default: [] },
 
+  source: { type: String, enum: ['discord', 'web'], default: 'discord' },
+
   status: {
     type: String,
     enum: [
@@ -53,10 +55,13 @@ const ApplicationSchema = new Schema({
   decidedAt:   { type: Date, default: null },  // Accept/Deny Zeitpunkt
   interviewAt: { type: Date, default: null },  // = chosenSlot.datetime, redundant für schnelle Scheduler-Queries
 
+  syncPending: { type: Boolean, default: false }, // im Web angelegt oder entschieden, der Bot zieht Discord nach
+
 }, { timestamps: true });
 
 // Häufige Scheduler-Query: alle "scheduled" Termine, die bald starten
 ApplicationSchema.index({ status: 1, interviewAt: 1 });
+ApplicationSchema.index({ syncPending: 1 }, { partialFilterExpression: { syncPending: true } });
 
 const Application =
   models.Application || model('Application', ApplicationSchema, 'application');

@@ -13,6 +13,8 @@
 const SecurityConfig  = require("../models/SecurityConfig");
 const { checkRaid }   = require("../utils/securityManager");
 const { handleJoin }  = require("../utils/welcome");
+const { handleInviteJoin } = require("../utils/invites");
+const { countJoin } = require("../utils/dailyStats");
 const { logCriticalError } = require("../utils/errorLogger");
 
 module.exports = {
@@ -20,6 +22,9 @@ module.exports = {
 
   async execute(member) {
     if (!member.guild) return;
+    countJoin(member.guild.id);
+    // Vor dem Raid-Check: Die Einladungs-Zähler müssen bei jedem Beitritt mitlaufen
+    handleInviteJoin(member).catch(err => logCriticalError("invites.join", err, { guildId: member.guild.id }));
 
     try {
       // ── 1. Anti-Raid Check ─────────────────────────────────────────────────

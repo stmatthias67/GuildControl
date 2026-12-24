@@ -117,6 +117,9 @@ function buildReviewEmbed(application) {
     ? application.answers.map(a => `**${a.label}**\n${a.value}`).join('\n\n')
     : '_Keine Antworten_';
 
+  // Discord erlaubt 4096 Zeichen
+  const shortAnswers = answersText.length > 3900 ? `${answersText.slice(0, 3900)}…\n\n*Der ganze Text steht im Dashboard.*` : answersText;
+
   const statusColorMap = {
     pending: COLOR.warning,
     denied: COLOR.danger,
@@ -144,10 +147,9 @@ function buildReviewEmbed(application) {
   const embed = new EmbedBuilder()
     .setColor(statusColorMap[application.status] || COLOR.neutral)
     .setTitle(`📋 ${application.formLabel}`)
-    .setDescription(`Bewerber: <@${application.userId}>`)
+    .setDescription(`Bewerber: <@${application.userId}>\n\n${shortAnswers}`)
     .addFields(
       { name: 'Status', value: statusLabelMap[application.status] || application.status },
-      ...(application.answers.length ? [{ name: '\u200b', value: answersText }] : []),
     )
     .setFooter({ text: `Bewerbungs-ID: ${application._id}` })
     .setTimestamp(application.createdAt);
@@ -194,13 +196,13 @@ function buildSlotChoiceEmbed(application) {
     .setDescription(`Deine Bewerbung **${application.formLabel}** wurde angenommen! Bitte wähle einen der folgenden Termine:`);
 }
 
-function buildSlotChoiceComponents(application) {
+function buildSlotChoiceComponents(application, timeZone) {
   const select = new StringSelectMenuBuilder()
     .setCustomId(`application-slotchoice-${application._id}`)
     .setPlaceholder('Termin auswählen...')
     .addOptions(
       application.proposedSlots.map(s => ({
-        label: new Date(s.datetime).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }),
+        label: new Date(s.datetime).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short', timeZone }),
         value: s.id,
       }))
     );
