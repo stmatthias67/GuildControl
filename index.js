@@ -27,6 +27,9 @@ const { initApplicationScheduler } = require("./utils/applicationScheduler");
 
 const { initStatsUpdater } = require('./utils/statsUpdater');
 const { startWebhookServer } = require('./utils/webhookServer');
+const { initEngagementScheduler } = require('./utils/engagement');
+const { handleSlash, syncAllGuildCommands } = require('./utils/customCommands');
+const { cleanupTempChannels } = require('./utils/tempVoice');
 require('./models/StatsConfig');
 
 const { logCriticalError } = require('./utils/errorLogger');
@@ -135,6 +138,9 @@ client.once("ready", async () => {
   initApplicationScheduler(client);
   initStatsUpdater(client);
   startWebhookServer(client);
+  initEngagementScheduler(client);
+  cleanupTempChannels(client).catch((err) => logCriticalError('tempVoice.cleanup', err));
+  syncAllGuildCommands(client).catch((err) => logCriticalError('customCommands.syncAll', err));
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -145,9 +151,9 @@ client.on("interactionCreate", async (interaction) => {
   if (interaction.isChatInputCommand()) {
     console.log("➡️ Command bekommen:", interaction.commandName);
     const command = client.commands.get(interaction.commandName);
-    if (!command) return;
     try {
-      await command.execute(interaction);
+      // Unbekannt = eigener Slash-Command aus dem Dashboard
+      await (command ? command.execute(interaction) : handleSlash(interaction));
     } catch (err) {
       console.error(`❌ Fehler bei /${interaction.commandName}:`, err);
       try {
@@ -178,6 +184,4 @@ client.on("interactionCreate", async (interaction) => {
 // ─────────────────────────────────────────────────────────────
 // Login
 // ─────────────────────────────────────────────────────────────
-// Diagnose: Login-Fehler und Gateway-Ablauf sichtbar machen (nach der Fehlersuche wieder entfernen)
-client.on("debug", (m) => console.log("[DISCORD]", m));
 client.login(process.env.TOKEN).catch((err) => console.error("❌ Discord-Login fehlgeschlagen:", err));

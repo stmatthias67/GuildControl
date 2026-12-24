@@ -18,6 +18,7 @@ const applicationHandler = require('./applicationHandler');
 const supportCaseHandler = require('./supportCaseHandler');
 const suggestCommand = require('../commands/suggest');
 const embedCommand = require('../commands/embed');
+const casinoCommand = require('../commands/casino');
 
 const { logCriticalError } = require('../utils/errorLogger');
 // ---------------------------------------------------------------------------
@@ -159,6 +160,12 @@ const ROUTES = [
     matches: (id) => id.startsWith('embed_modal_'),
     handle: (interaction) => embedCommand.onModalSubmit(interaction),
     errorLabel: 'Embed-Editor',
+  },
+  {
+    name: 'casino',
+    matches: (id) => id.startsWith('casino_'),
+    handle: (interaction) => casinoCommand.handleButton(interaction),
+    errorLabel: 'Casino',
   },
 ];
 

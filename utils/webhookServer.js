@@ -13,6 +13,10 @@
 
 const express = require('express');
 const { fullSyncGuild } = require('./statsUpdater');
+const { syncGuildCommands } = require('./customCommands');
+const { activateLockdown, liftLockdown } = require('./securityManager');
+const { createTeamRoles } = require('./teamRoles');
+const { logCriticalError } = require('./errorLogger');
 const { repostTicketPanel, repostApplicationForm, repostVerifyPanel } = require('./panelRepost');
 
 function verifySecret(req, res, next) {
@@ -44,6 +48,7 @@ function startWebhookServer(client) {
   // ── Automatischer Config-Sync (z.B. Stats-Kanäle an/aus) ──
   app.post('/webhook/config-update', verifySecret, async (req, res) => {
     const { guildId, type } = req.body || {};
+    let result;
 
     if (!guildId || !type) {
       return res.status(400).json({ error: 'guildId und type sind erforderlich' });
@@ -57,11 +62,15 @@ function startWebhookServer(client) {
           await fullSyncGuild(client, guildId);
           break;
 
+        case 'custom-commands':
+          result = await syncGuildCommands(client, guildId);
+          break;
+
         default:
           return res.status(400).json({ error: `Unbekannter type: ${type}` });
       }
 
-      res.json({ success: true, guildId, type });
+      res.json({ success: true, guildId, type, ...result });
     } catch (err) {
       console.error(`[webhook] Fehler beim Sync (${type}, ${guildId}):`, err);
       res.status(500).json({ error: 'Sync fehlgeschlagen' });
@@ -105,6 +114,38 @@ function startWebhookServer(client) {
     } catch (err) {
       console.error(`[webhook] Fehler beim Repost (${panelType}, ${guildId}):`, err);
       res.status(500).json({ error: err.message || 'Repost fehlgeschlagen' });
+    }
+  });
+
+  // ── Lockdown aus dem Dashboard ein- und ausschalten ──
+  app.post('/webhook/lockdown', verifySecret, async (req, res) => {
+    const { guildId, active, userId, reason } = req.body || {};
+    if (!guildId || !userId || typeof active !== 'boolean') {
+      return res.status(400).json({ error: 'guildId, userId und active sind erforderlich' });
+    }
+    try {
+      const guild = await client.guilds.fetch(guildId);
+      const lockedChannels = active
+        ? await activateLockdown(guild, userId, reason || 'Über das Dashboard aktiviert')
+        : (await liftLockdown(guild, userId), 0);
+      res.json({ success: true, active, lockedChannels });
+    } catch (err) {
+      logCriticalError('webhook.lockdown', err, { guildId });
+      res.status(500).json({ error: 'Lockdown fehlgeschlagen' });
+    }
+  });
+
+  // ── Fehlende Team-Rollen samt Rechten anlegen ──
+  app.post('/webhook/team-roles', verifySecret, async (req, res) => {
+    const { guildId, keys } = req.body || {};
+    if (!guildId || !Array.isArray(keys)) {
+      return res.status(400).json({ error: 'guildId und keys sind erforderlich' });
+    }
+    try {
+      res.json({ success: true, ...(await createTeamRoles(client, guildId, keys)) });
+    } catch (err) {
+      logCriticalError('webhook.teamRoles', err, { guildId });
+      res.status(500).json({ error: 'Rollen konnten nicht angelegt werden' });
     }
   });
 

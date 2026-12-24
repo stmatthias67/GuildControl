@@ -14,7 +14,8 @@ const VoiceConfig = require('../models/VoiceConfig');
 const GuildConfig = require('../models/GuildConfig');
 const SupportCase = require('../models/SupportCase');
 
-const { playSoundInChannel, playSequenceInChannel } = require('../utils/voicePlayback');
+const { playSoundInChannel, playSequenceInChannel, stopPlayback } = require('../utils/voicePlayback');
+const { logCriticalError } = require('../utils/errorLogger');
 const { generateCaseId, buildSupportCaseText, buildSupportCaseComponents } = require('../utils/voiceBuilder');
 const { handleUserLeftWaitingRoom } = require('../interactions/supportCaseHandler');
 
@@ -22,9 +23,14 @@ const { handleUserLeftWaitingRoom } = require('../interactions/supportCaseHandle
 // Helpers
 // ---------------------------------------------------------------------------
 
+// shortcut: feste Zeitzone, sobald Server außerhalb von DE/AT/CH dazukommen im Web einstellbar machen
+const TIME_ZONE = 'Europe/Berlin';
+
 function isWithinSupportWindow(config, now = new Date()) {
-  const dayOfWeek = now.getDay();
-  const minuteOfDay = now.getHours() * 60 + now.getMinutes();
+  // Nicht die Serverzeit nehmen: Hoster laufen meist auf UTC
+  const local = new Date(now.toLocaleString('en-US', { timeZone: TIME_ZONE }));
+  const dayOfWeek = local.getDay();
+  const minuteOfDay = local.getHours() * 60 + local.getMinutes();
 
   return config.supportWindows.some(w =>
     w.dayOfWeek === dayOfWeek && minuteOfDay >= w.startMinute && minuteOfDay < w.endMinute
@@ -42,23 +48,11 @@ async function handleWaitingRoomJoin(newState) {
   }
 
   console.log(`[Voice] ${newState.member.user.tag} ist dem Warteraum beigetreten.`);
-  console.log(`[Voice] isVoiceLibAvailable: ${require('../utils/voicePlayback').isVoiceLibAvailable()}`);
-  console.log(`[Voice] withinWindow: ${withinWindow}`);
-  console.log(`[Voice] notifyChannelId: ${voiceConfig.notifyChannelId}`);
-  console.log(`[Voice] notifyRoleKeys: ${JSON.stringify(voiceConfig.notifyRoleKeys)}`);
 
   const channel = newState.channel;
-  const withinWindow = isWithinSupportWindow(voiceConfig);
 
-  if (withinWindow) {
-    // Sound-Sequenz: Sprache -> 3x Loop-Musik -> Sprache erneut
-    await playSequenceInChannel(channel, {
-      intro: voiceConfig.soundFileInsideWindow,
-      loopFile: voiceConfig.soundFileLoopMusic,
-      loopCount: 3,
-      outro: voiceConfig.soundFileInsideWindow,
-    });
-
+  if (isWithinSupportWindow(voiceConfig)) {
+    // Erst das Team benachrichtigen: die Sound-Sequenz dauert rund 10 Minuten
     if (voiceConfig.notifyChannelId && voiceConfig.notifyRoleKeys?.length) {
       try {
         const guildConfig = await GuildConfig.findOne({ guildId: newState.guild.id });
@@ -93,10 +87,19 @@ async function handleWaitingRoomJoin(newState) {
         }
       } catch (err) {
         console.error('[voiceStateUpdate] Fehler bei Support-Benachrichtigung:', err);
+        logCriticalError('voiceStateUpdate.notify', err, { guildId: newState.guild.id });
       }
     } else {
       console.warn('[Voice] notifyChannelId oder notifyRoleKeys nicht konfiguriert – keine Benachrichtigung gesendet.');
     }
+
+    // Sound-Sequenz: Sprache -> 3x Loop-Musik -> Sprache erneut
+    await playSequenceInChannel(channel, {
+      intro: voiceConfig.soundFileInsideWindow,
+      loopFile: voiceConfig.soundFileLoopMusic,
+      loopCount: 3,
+      outro: voiceConfig.soundFileInsideWindow,
+    });
   } else {
     // Außerhalb der Zeiten: nur Hinweis-Sound, KEINE Benachrichtigung, KEIN Support-Fall
     await playSoundInChannel(channel, voiceConfig.soundFileOutsideWindow);
@@ -113,6 +116,9 @@ async function checkWaitingRoomLeave(oldState, newState) {
   if (oldState.channelId !== voiceConfig.waitingRoomChannelId) return;
   if (newState.channelId === voiceConfig.waitingRoomChannelId) return; // kein echtes Verlassen
 
+  // Niemand mehr da (gegangen oder in den Support-Channel verschoben): Musik beenden
+  if (!oldState.channel?.members.some(m => !m.user.bot)) stopPlayback(oldState.guild.id);
+
   await handleUserLeftWaitingRoom(oldState.guild.id, oldState.member.id);
 }
 
@@ -122,6 +128,7 @@ async function checkWaitingRoomLeave(oldState, newState) {
 
 module.exports = {
   name: 'voiceStateUpdate',
+  isWithinSupportWindow, // für scripts/check-voice.js
   async execute(oldState, newState) {
     // Bots (inkl. uns selbst) immer ignorieren
     if (newState.member?.user?.bot) return;

@@ -6,11 +6,14 @@
  *
  * Zuständig für:
  *   1. Anti-Raid Check  → checkRaid()
- *   2. Verification     → Unverified-Rolle vergeben
+ *   2. Begrüßung        → handleJoin() (Nachricht, Auto-Rollen, DM)
+ *   3. Verification     → Unverified-Rolle vergeben
  */
 
 const SecurityConfig  = require("../models/SecurityConfig");
 const { checkRaid }   = require("../utils/securityManager");
+const { handleJoin }  = require("../utils/welcome");
+const { logCriticalError } = require("../utils/errorLogger");
 
 module.exports = {
   name: "guildMemberAdd",
@@ -23,7 +26,10 @@ module.exports = {
       const raidDetected = await checkRaid(member);
       if (raidDetected) return; // Weitere Schritte bei Raid irrelevant
 
-      // ── 2. Verification – Unverified-Rolle vergeben ────────────────────────
+      // ── 2. Begrüßung – ein Fehler hier darf die Verifizierung nicht verhindern ─
+      await handleJoin(member).catch(err => logCriticalError("welcome", err, { guildId: member.guild.id }));
+
+      // ── 3. Verification – Unverified-Rolle vergeben ────────────────────────
       const cfg = await SecurityConfig.findOne({ guildId: member.guild.id });
       if (!cfg?.enabled) return;
       if (!cfg.verification?.enabled) return;

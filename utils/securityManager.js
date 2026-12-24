@@ -423,6 +423,10 @@ async function checkRaid(member) {
  * @param {string} reason
  */
 async function activateLockdown(guild, activatedById, reason = "Kein Grund angegeben") {
+  // Schon aktiv: nicht noch einmal sperren, sonst geht die Liste der gesperrten Channels verloren.
+  const current = await SecurityConfig.findOne({ guildId: guild.id }).lean();
+  if (current?.lockdown?.active && current.lockdown.lockedChannelIds?.length) return current.lockdown.lockedChannelIds.length;
+
   const cfg = await getConfig(guild.id);
 
   // @everyone Rolle
@@ -440,7 +444,7 @@ async function activateLockdown(guild, activatedById, reason = "Kein Grund angeg
         SendMessages: false
       });
       lockedIds.push(channel.id);
-    } catch { /* Kanal ohne Berechtigung überspringen */ }
+    } catch (err) { logCatch('securityManager.lockChannel')(err); } // z. B. fehlende Rechte: nächster Channel
   }
 
   // Config updaten
@@ -466,6 +470,7 @@ async function activateLockdown(guild, activatedById, reason = "Kein Grund angeg
       { name: "Grund",         value: reason,                inline: true },
     ]
   });
+  return lockedIds.length;
 }
 
 /**
@@ -487,7 +492,7 @@ async function liftLockdown(guild, liftedById) {
       await channel.permissionOverwrites.edit(everyoneRole, {
         SendMessages: null // Zurücksetzen auf Kategorie/Default
       });
-    } catch { /* Fehler überspringen */ }
+    } catch (err) { logCatch('securityManager.unlockChannel')(err); }
   }
 
   await SecurityConfig.findOneAndUpdate(

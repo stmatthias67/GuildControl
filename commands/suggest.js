@@ -8,12 +8,14 @@ const {
 } = require('discord.js');
 const mongoose = require('mongoose');
 const Suggestion = require('../models/Suggestion');
+const { getEngagement } = require('../utils/engagement');
 const { logCatch } = require('../utils/errorLogger');
 
 const STATUS_CONFIG = {
   offen:       { color: '#5865F2', emoji: '🔵', label: 'Offen'      },
   angenommen:  { color: '#57F287', emoji: '✅', label: 'Angenommen' },
   abgelehnt:   { color: '#ED4245', emoji: '❌', label: 'Abgelehnt'  },
+  umgesetzt:   { color: '#57F287', emoji: '🚀', label: 'Umgesetzt'  },
 };
 
 /**
@@ -55,38 +57,39 @@ function buildSuggestionEmbed(author, content, status, upvotes, downvotes, sugge
 }
 
 /**
- * Baut die Aktions-Buttons (Upvote / Downvote / Annehmen / Ablehnen).
+ * Baut die Buttons passend zum Status: abstimmen und entscheiden nur solange offen,
+ * „Umgesetzt“ erst nach der Annahme.
  */
-function buildButtons(suggestionId, isStaff = false) {
-  const voteRow = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`suggest_up_${suggestionId}`)
-      .setLabel('Dafür')
-      .setEmoji('👍')
-      .setStyle(ButtonStyle.Success),
-    new ButtonBuilder()
-      .setCustomId(`suggest_down_${suggestionId}`)
-      .setLabel('Dagegen')
-      .setEmoji('👎')
-      .setStyle(ButtonStyle.Danger),
-  );
+function buildButtons(suggestionId, status = 'offen') {
+  const button = (action, label, emoji, style, disabled) => new ButtonBuilder()
+    .setCustomId(`suggest_${action}_${suggestionId}`)
+    .setLabel(label)
+    .setEmoji(emoji)
+    .setStyle(style)
+    .setDisabled(disabled);
+  const closed = status !== 'offen';
 
-  if (!isStaff) return [voteRow];
+  return [
+    new ActionRowBuilder().addComponents(
+      button('up', 'Dafür', '👍', ButtonStyle.Success, closed),
+      button('down', 'Dagegen', '👎', ButtonStyle.Danger, closed),
+    ),
+    new ActionRowBuilder().addComponents(
+      button('accept', 'Annehmen', '✅', ButtonStyle.Success, closed),
+      button('reject', 'Ablehnen', '❌', ButtonStyle.Danger, closed),
+      button('done', 'Umgesetzt', '🚀', ButtonStyle.Primary, status !== 'angenommen'),
+    ),
+  ];
+}
 
-  const staffRow = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`suggest_accept_${suggestionId}`)
-      .setLabel('Annehmen')
-      .setEmoji('✅')
-      .setStyle(ButtonStyle.Success),
-    new ButtonBuilder()
-      .setCustomId(`suggest_reject_${suggestionId}`)
-      .setLabel('Ablehnen')
-      .setEmoji('❌')
-      .setStyle(ButtonStyle.Danger),
-  );
-
-  return [voteRow, staffRow];
+// Entscheidung zusätzlich in den Channel posten, der im Dashboard dafür eingestellt ist.
+async function announceDecision(interaction, embed, status) {
+  const cfg = await getEngagement(interaction.guild.id);
+  const field = { angenommen: 'approvedChannelId', abgelehnt: 'deniedChannelId', umgesetzt: 'implementedChannelId' }[status];
+  const channelId = cfg?.enabled && cfg.suggestionsConfig?.enabled && cfg.suggestionsConfig[field];
+  if (!channelId || channelId === interaction.channelId) return;
+  const channel = interaction.guild.channels.cache.get(channelId);
+  await channel?.send({ embeds: [embed] }).catch(logCatch('suggest.announce'));
 }
 
 module.exports = {
@@ -103,7 +106,7 @@ module.exports = {
     .addChannelOption(o =>
       o
         .setName('kanal')
-        .setDescription('Zielkanal für den Vorschlag (Standard: konfigurierbarer Suggestion-Kanal).')
+        .setDescription('Zielkanal für den Vorschlag (Standard: Vorschlags-Kanal aus dem Dashboard).')
         .setRequired(false)
     ),
 
@@ -114,14 +117,22 @@ module.exports = {
       const content = interaction.options.getString('vorschlag');
       const author  = interaction.member;
 
-      // shortcut: Kein konfigurierbarer Suggestion-Kanal (kommt mit den Web-Einstellungen), Standard = aktueller Kanal.
-      const targetChannel = interaction.options.getChannel('kanal') ?? interaction.channel;
+      const cfg = await getEngagement(interaction.guild.id);
+      if (cfg?.enabled && !cfg.suggestionsConfig?.enabled) {
+        return interaction.editReply({ content: '❌ Vorschläge sind auf diesem Server deaktiviert.' });
+      }
+      const chosen = interaction.options.getChannel('kanal');
+      const configured = !chosen && cfg?.enabled
+        ? interaction.guild.channels.cache.get(cfg.suggestionsConfig.channelId)
+        : null;
+      const targetChannel = chosen ?? configured ?? interaction.channel;
 
       if (!targetChannel.isTextBased?.()) {
         return interaction.editReply({ content: '❌ Bitte wähle einen Textkanal.' });
       }
       // Auch der Nutzer muss dort schreiben dürfen, sonst postet der Bot stellvertretend in gesperrte Kanäle.
-      if (!targetChannel.permissionsFor(author).has(PermissionFlagsBits.SendMessages)) {
+      // Der im Dashboard eingestellte Kanal ist freigegeben, auch wenn dort nur der Bot schreiben darf.
+      if (!configured && !targetChannel.permissionsFor(author).has(PermissionFlagsBits.SendMessages)) {
         return interaction.editReply({ content: `❌ Du darfst in ${targetChannel} nicht schreiben.` });
       }
       if (!targetChannel.permissionsFor(interaction.guild.members.me).has(PermissionFlagsBits.SendMessages)) {
@@ -141,7 +152,7 @@ module.exports = {
       try {
         msg = await targetChannel.send({
           embeds: [buildSuggestionEmbed(author, content, 'offen', 0, 0, suggestionId)],
-          components: buildButtons(suggestionId, true),
+          components: buildButtons(suggestionId),
         });
       } catch (error) {
         await doc.deleteOne().catch(logCatch('suggest.rollback'));
@@ -160,7 +171,7 @@ module.exports = {
     }
   },
 
-  // Aufruf über interactions/router.js für customId "suggest_<up|down|accept|reject>_<suggestionId>".
+  // Aufruf über interactions/router.js für customId "suggest_<up|down|accept|reject|done>_<suggestionId>".
   async handleButton(interaction) {
     await interaction.deferUpdate();
 
@@ -173,21 +184,23 @@ module.exports = {
         down:   { $addToSet: { downvoters: userId }, $pull: { upvoters: userId } },
         accept: { status: 'angenommen', decidedBy: userId },
         reject: { status: 'abgelehnt',  decidedBy: userId },
+        done:   { status: 'umgesetzt',  decidedBy: userId },
       };
       const update = UPDATES[action];
       if (!update || !mongoose.isValidObjectId(suggestionId)) {
         return interaction.followUp({ content: '❌ Unbekannte Aktion.', ephemeral: true });
       }
 
-      // Nur Staff darf Annehmen/Ablehnen
-      if ((action === 'accept' || action === 'reject')
+      // Nur Staff darf entscheiden
+      const isDecision = Boolean(update.status);
+      if (isDecision
           && !interaction.member.permissions.has(PermissionFlagsBits.ManageMessages)) {
         return interaction.followUp({ content: '❌ Du hast keine Berechtigung dafür.', ephemeral: true });
       }
 
       // Atomar und nur solange offen: verhindert Doppelstimmen und Abstimmen nach der Entscheidung.
       const doc = await Suggestion.findOneAndUpdate(
-        { _id: suggestionId, guildId: interaction.guild.id, status: 'offen' },
+        { _id: suggestionId, guildId: interaction.guild.id, status: action === 'done' ? 'angenommen' : 'offen' },
         update,
         { new: true },
       );
@@ -197,16 +210,9 @@ module.exports = {
 
       const author  = await interaction.client.users.fetch(doc.authorId);
       const embed   = buildSuggestionEmbed(author, doc.content, doc.status, doc.upvoters.length, doc.downvoters.length, suggestionId);
-      const buttons = buildButtons(suggestionId, true);
 
-      // Buttons bei finalen Status deaktivieren
-      if (doc.status !== 'offen') {
-        buttons.forEach(row =>
-          row.components.forEach(btn => btn.setDisabled(true))
-        );
-      }
-
-      await interaction.message.edit({ embeds: [embed], components: buttons });
+      await interaction.message.edit({ embeds: [embed], components: buildButtons(suggestionId, doc.status) });
+      if (isDecision) await announceDecision(interaction, embed, doc.status);
     } catch (error) {
       console.error('[suggest:button] Fehler:', error);
       await interaction.followUp({ content: '❌ Fehler beim Verarbeiten.', ephemeral: true })

@@ -1,13 +1,13 @@
 const mongoose = require("mongoose");
 
-// Bot-intern (kein Gegenstück im WEB). Stimmen als ID-Listen, damit jeder nur einmal abstimmt.
+// Bot schreibt, WEB liest (lib/models/Suggestion.ts). Stimmen als ID-Listen, damit jeder nur einmal abstimmt.
 const suggestionSchema = new mongoose.Schema({
   guildId:    { type: String, required: true },
   channelId:  { type: String, required: true },
   messageId:  { type: String, default: null },
   authorId:   { type: String, required: true },
   content:    { type: String, required: true },
-  status:     { type: String, enum: ["offen", "angenommen", "abgelehnt"], default: "offen" },
+  status:     { type: String, enum: ["offen", "angenommen", "abgelehnt", "umgesetzt"], default: "offen" },
   upvoters:   { type: [String], default: [] },
   downvoters: { type: [String], default: [] },
   decidedBy:  { type: String, default: null }

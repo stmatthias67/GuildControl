@@ -22,7 +22,8 @@ const {
   checkMentions,
   checkCaps,
 } = require('../utils/securityManager');
-const { logCatch } = require('../utils/errorLogger');
+const { handleMessage } = require('../utils/customCommands');
+const { logCatch, logCriticalError } = require('../utils/errorLogger');
 
 module.exports = {
   name: 'messageCreate',
@@ -40,6 +41,9 @@ module.exports = {
     } catch (err) {
       console.error('[AutoMod] Fehler im AutoMod-Check:', err);
     }
+
+    // ── Eigene Commands und Auto-Antworten ───────────────────────────────────
+    await handleMessage(message).catch((err) => logCriticalError('customCommands', err, { guildId: message.guild.id }));
 
     // ── XP System ────────────────────────────────────────────────────────────
     try {

@@ -4,7 +4,7 @@ let voiceLib = null;
 try {
   voiceLib = require('@discordjs/voice');
 } catch (err) {
-  console.warn('[voicePlayback] @discordjs/voice ist nicht installiert. Audio-Wiedergabe ist deaktiviert.');
+  console.warn('[voicePlayback] @discordjs/voice konnte nicht geladen werden. Audio-Wiedergabe ist deaktiviert:', err.message);
 }
 
 const fs = require('fs');
@@ -44,6 +44,14 @@ function safeSoundPath(value, slot) {
   return toSafePath(DEFAULT_SOUNDS[slot]);
 }
 
+function createResource(absolutePath) {
+  const { createAudioResource, StreamType } = voiceLib;
+  // Gleichnamige .opus-Datei bevorzugen: läuft ohne ffmpeg. Wird die .mp3 ersetzt, muss die .opus neu erzeugt werden.
+  const opusPath = absolutePath.replace(/\.[^.]+$/, '.opus');
+  if (!fs.existsSync(opusPath)) return createAudioResource(absolutePath);
+  return createAudioResource(fs.createReadStream(opusPath), { inputType: StreamType.OggOpus });
+}
+
 // Spielt eine einzelne Datei ab und wartet (per Promise), bis sie fertig ist.
 // absolutePath ist bereits über safeSoundPath geprüft.
 function playOnce(player, absolutePath) {
@@ -53,8 +61,7 @@ function playOnce(player, absolutePath) {
       return resolve(); // überspringen statt die ganze Sequenz abzubrechen
     }
 
-    const { createAudioResource } = voiceLib;
-    const resource = createAudioResource(absolutePath);
+    const resource = createResource(absolutePath);
 
     const onIdle = () => {
       player.off('error', onError);
@@ -89,32 +96,60 @@ async function playResolved(channel, { intro, loopFile, loopCount, outro }) {
     return;
   }
 
-  const { joinVoiceChannel, createAudioPlayer, VoiceConnectionStatus, entersState } = voiceLib;
+  const { joinVoiceChannel, getVoiceConnection, createAudioPlayer, VoiceConnectionStatus, entersState } = voiceLib;
+  const guildId = channel.guild.id;
+
+  // Läuft schon etwas, hört der neue Nutzer einfach mit
+  if (getVoiceConnection(guildId)) return;
+  // Nutzer ist inzwischen schon wieder weg
+  if (!channel.members.some(m => !m.user.bot)) return;
 
   const connection = joinVoiceChannel({
     channelId: channel.id,
-    guildId: channel.guild.id,
+    guildId,
     adapterCreator: channel.guild.voiceAdapterCreator,
+  });
+  const player = createAudioPlayer();
+  const isDestroyed = () => connection.state.status === VoiceConnectionStatus.Destroyed;
+
+  connection.on('error', err => logCriticalError('voicePlayback.connection', err, { guildId }));
+  // Beendet auch das Warten in playOnce, sonst hinge die Sequenz für immer
+  connection.on(VoiceConnectionStatus.Destroyed, () => player.stop(true));
+  connection.on(VoiceConnectionStatus.Disconnected, async () => {
+    try {
+      // Kurzer Aussetzer oder Verschieben: die Verbindung baut sich selbst neu auf
+      await Promise.race([
+        entersState(connection, VoiceConnectionStatus.Signalling, 5_000),
+        entersState(connection, VoiceConnectionStatus.Connecting, 5_000),
+      ]);
+    } catch {
+      console.warn('[voicePlayback] Bot wurde aus dem Voice-Channel getrennt, Wiedergabe beendet.');
+      if (!isDestroyed()) connection.destroy();
+    }
   });
 
   try {
-    await entersState(connection, VoiceConnectionStatus.Ready, 10_000);
-
-    const player = createAudioPlayer();
+    await entersState(connection, VoiceConnectionStatus.Ready, 20_000);
     connection.subscribe(player);
 
-    if (intro) await playOnce(player, intro);
-
-    for (let i = 0; i < loopCount; i++) {
-      if (loopFile) await playOnce(player, loopFile);
+    for (const file of [intro, ...Array(loopCount).fill(loopFile), outro]) {
+      if (isDestroyed()) break;
+      if (file) await playOnce(player, file);
     }
-
-    if (outro) await playOnce(player, outro);
   } catch (err) {
-    console.error('[voicePlayback] Verbindung fehlgeschlagen:', err);
+    // Hat der Nutzer den Warteraum vorher verlassen, ist der Abbruch gewollt
+    if (!isDestroyed()) {
+      console.error('[voicePlayback] Wiedergabe fehlgeschlagen:', err);
+      logCriticalError('voicePlayback.play', err, { guildId, channelId: channel.id });
+    }
   } finally {
-    connection.destroy();
+    if (!isDestroyed()) connection.destroy();
   }
+}
+
+// Beendet die laufende Wiedergabe und verlässt den Channel
+function stopPlayback(guildId) {
+  voiceLib?.getVoiceConnection(guildId)?.destroy();
 }
 
 // Beibehalten für Fälle, in denen nur EIN Sound gebraucht wird (z.B. außerhalb der Zeiten)
@@ -125,6 +160,7 @@ async function playSoundInChannel(channel, soundFilePath) {
 module.exports = {
   playSoundInChannel,
   playSequenceInChannel,
+  stopPlayback,
+  createResource,
   safeSoundPath,
-  isVoiceLibAvailable: () => !!voiceLib,
 };

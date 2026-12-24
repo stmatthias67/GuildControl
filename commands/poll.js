@@ -1,4 +1,5 @@
 const { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits } = require('discord.js');
+const { getEngagement, isManager, savePoll } = require('../utils/engagement');
 const { logCatch } = require('../utils/errorLogger');
 
 const EMOJI_MAP = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
@@ -54,6 +55,17 @@ module.exports = {
       const durationKey = interaction.options.getString('dauer') ?? null;
       const targetChannel = interaction.options.getChannel('kanal') ?? interaction.channel;
 
+      const cfg = await getEngagement(interaction.guild.id);
+      if (cfg?.enabled) {
+        if (!cfg.polls?.enabled) {
+          return interaction.editReply({ content: '❌ Umfragen sind auf diesem Server deaktiviert.' });
+        }
+        // Ohne ausgewählte Manager-Rollen darf wie bisher jeder Umfragen erstellen.
+        if (cfg.polls.managerRoleIds?.length && !isManager(interaction.member, cfg.polls.managerRoleIds)) {
+          return interaction.editReply({ content: '❌ Du darfst hier keine Umfragen erstellen.' });
+        }
+      }
+
       // Optionen parsen & validieren
       const options = rawOptions.split('|').map(o => o.trim()).filter(o => o.length > 0);
 
@@ -64,6 +76,13 @@ module.exports = {
         return interaction.editReply({ content: '❌ Maximal **10 Optionen** sind erlaubt.' });
       }
 
+      if (!targetChannel.isTextBased?.()) {
+        return interaction.editReply({ content: '❌ Bitte wähle einen Textkanal.' });
+      }
+      // Auch der Nutzer muss dort schreiben dürfen, sonst postet der Bot stellvertretend in gesperrte Kanäle.
+      if (!targetChannel.permissionsFor(interaction.member).has(PermissionFlagsBits.SendMessages)) {
+        return interaction.editReply({ content: `❌ Du darfst in ${targetChannel} nicht schreiben.` });
+      }
       // Schreibrechte prüfen
       if (!targetChannel.permissionsFor(interaction.guild.members.me).has(PermissionFlagsBits.SendMessages)) {
         return interaction.editReply({ content: `❌ Ich habe keine Schreibrechte in ${targetChannel}.` });
@@ -86,52 +105,27 @@ module.exports = {
 
       const pollMessage = await targetChannel.send({ embeds: [embed] });
 
-      // Reactions hinzufügen (sequenziell, um Rate Limits zu vermeiden)
-      for (let i = 0; i < options.length; i++) {
-        await pollMessage.react(EMOJI_MAP[i]);
-      }
-
-      // Automatisches Auswerten nach Ablauf
-      if (endsAt) {
-        const delay = endsAt - Date.now();
-        setTimeout(async () => {
-          try {
-            const fetched = await targetChannel.messages.fetch(pollMessage.id).catch(logCatch('poll.fetch'));
-            if (!fetched) return;
-
-            const results = options.map((opt, i) => {
-              const reaction = fetched.reactions.cache.get(EMOJI_MAP[i]);
-              const count    = (reaction?.count ?? 1) - 1; // Bot-Reaction abziehen
-              return { label: opt, emoji: EMOJI_MAP[i], count };
-            });
-
-            const total     = results.reduce((sum, r) => sum + r.count, 0);
-            const winner    = results.reduce((a, b) => (b.count > a.count ? b : a));
-            const maxBar    = 20;
-
-            const resultLines = results.map(r => {
-              const pct   = total > 0 ? Math.round((r.count / total) * 100) : 0;
-              const bars  = Math.round((pct / 100) * maxBar);
-              const bar   = '█'.repeat(bars) + '░'.repeat(maxBar - bars);
-              return `${r.emoji} **${r.label}**\n\`${bar}\` ${pct}% (${r.count} Stimmen)`;
-            }).join('\n\n');
-
-            const resultEmbed = new EmbedBuilder()
-              .setTitle(`📊 Ergebnis: ${question}`)
-              .setDescription(
-                total === 0
-                  ? '😔 Niemand hat abgestimmt.'
-                  : `${resultLines}\n\n🏆 Gewinner: **${winner.label}** mit **${winner.count}** Stimme(n)`
-              )
-              .setColor('#57F287')
-              .setFooter({ text: `${total} Stimmen gesamt` })
-              .setTimestamp();
-
-            await fetched.edit({ embeds: [resultEmbed] });
-          } catch (err) {
-            console.error('[poll] Auswertungs-Fehler:', err);
-          }
-        }, delay);
+      try {
+        // Reactions hinzufügen (sequenziell, um Rate Limits zu vermeiden)
+        for (let i = 0; i < options.length; i++) {
+          await pollMessage.react(EMOJI_MAP[i]);
+        }
+        // Die Auswertung übernimmt der Scheduler in utils/engagement.js, auch nach einem Neustart.
+        if (endsAt) {
+          await savePoll(interaction.guild.id, {
+            id: pollMessage.id,
+            title: question,
+            channelId: targetChannel.id,
+            messageId: pollMessage.id,
+            options: options.map((label, i) => ({ label, emoji: EMOJI_MAP[i] })),
+            allowMultiple: true, // Reaktionen lassen immer mehrere Antworten zu
+            endAt: new Date(endsAt),
+            createdBy: interaction.user.id,
+          });
+        }
+      } catch (err) {
+        await pollMessage.delete().catch(logCatch('poll.rollback'));
+        throw err;
       }
 
       await interaction.editReply({

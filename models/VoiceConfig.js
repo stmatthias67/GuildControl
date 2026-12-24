@@ -30,6 +30,13 @@ const VoiceConfigSchema = new Schema({
   // Kategorie, in der pro Support-Fall ein eigener Voice-Channel erstellt wird
   supportCaseCategoryId: { type: String, default: null },
 
+  // ── Create Channel ─────────────────────────────────────────────────────────
+  // Wer diesem Channel beitritt, bekommt einen eigenen Voice-Channel
+  creatorChannelId: { type: String, default: null },
+
+  // Kategorie für die eigenen Channels (null = Kategorie des Create-Channels)
+  creatorCategoryId: { type: String, default: null },
+
   // ── Supportzeiten ────────────────────────────────────────────────────────
   // Wöchentlich wiederkehrende Supportzeiten. Standard: Mo-Sa 10:00-22:00.
   // Hinweis: wird zukünftig nur noch über die Website verwaltet (Discord-UI ist read-only).
