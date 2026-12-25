@@ -16,6 +16,11 @@ const { countActions } = require('../utils/guard');
 const { findUsedInvite } = require('../utils/invites');
 const { isDue } = require('../utils/weeklyReport');
 const { COLORS } = require('../utils/uiTheme');
+const { computeValue } = require('../utils/statsUpdater');
+const { mayLockdown } = require('../commands/lockdown');
+const { countMessage, flush } = require('../utils/dailyStats');
+const DailyStat = require('../models/DailyStat');
+const User = require('../models/User');
 
 // ── Sprache ──
 const en = (text) => translate(text, 'en');
@@ -78,5 +83,26 @@ assert.strictEqual(isDue(weekly, 'Europe/Berlin', monday9), true);
 assert.strictEqual(isDue(weekly, 'America/New_York', monday9), false);
 assert.strictEqual(isDue({ ...weekly, lastSentAt: new Date(monday9 - 60_000) }, 'Europe/Berlin', monday9), false);
 
-console.log('✅ Sprache, Zeitzonen, Schutz, Einladungen und Wochen-Report rechnen richtig');
-process.exit(0);
+// ── Lockdown-Rollen und Online-Zahl ──
+const memberWith = (manage, ...roleIds) => ({ permissions: { has: () => manage }, roles: { cache: new Set(roleIds) } });
+assert.strictEqual(mayLockdown(memberWith(false, 'a'), ['b']), false);
+assert.strictEqual(mayLockdown(memberWith(false, 'a')), false); // nichts eingestellt
+assert.strictEqual(mayLockdown(memberWith(false, 'b'), ['b']), true);
+assert.strictEqual(mayLockdown(memberWith(true), []), true);
+assert.strictEqual(computeValue('online', { approximatePresenceCount: 12 }), 12);
+
+// ── Nachrichten je Mitglied ──
+(async () => {
+  const writes = [];
+  DailyStat.bulkWrite = async () => {};
+  User.bulkWrite = async (ops) => writes.push(...ops.map((op) => op.updateOne));
+  countMessage('g', 'anna');
+  countMessage('g', 'anna');
+  countMessage('g', 'ben');
+  await flush();
+  await flush(); // nichts doppelt schreiben
+  assert.deepStrictEqual(writes.map((w) => [w.filter.userId, w.update.$inc.messages]), [['anna', 2], ['ben', 1]]);
+
+  console.log('✅ Sprache, Zeitzonen, Schutz, Lockdown, Zähler, Einladungen und Wochen-Report rechnen richtig');
+  process.exit(0);
+})().catch((err) => { console.error(err); process.exit(1); });

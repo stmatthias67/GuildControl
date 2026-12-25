@@ -1,5 +1,6 @@
 const { ChannelType } = require("discord.js");
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const User = require('../models/User');
 const { logCatch } = require('../utils/errorLogger');
 
 module.exports = {
@@ -39,15 +40,7 @@ module.exports = {
             : roles.join(', ')
           : '`Keine Rollen`';
 
-      // Nachrichten-Anzahl aus der DB holen (Platzhalter – eigene DB-Logik einfügen)
-      let messageCount = 0;
-      try {
-        // Beispiel: const doc = await MessageModel.findOne({ userId: target.id, guildId: interaction.guild.id });
-        // messageCount = doc?.count ?? 0;
-        messageCount = 0; // Platzhalter
-      } catch {
-        messageCount = 0;
-      }
+      const stats = await User.findOne({ userId: target.id, guildId: interaction.guild.id }).lean();
 
       const joinedAt = member.joinedAt
         ? `<t:${Math.floor(member.joinedAt.getTime() / 1000)}:F>\n(<t:${Math.floor(member.joinedAt.getTime() / 1000)}:R>)`
@@ -87,7 +80,7 @@ module.exports = {
           },
           {
             name: '💬 Nachrichten',
-            value: `\`${messageCount.toLocaleString('de-DE')}\``,
+            value: `\`${(stats?.messages ?? 0).toLocaleString('de-DE')}\``,
             inline: true,
           },
           {

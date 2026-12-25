@@ -194,7 +194,7 @@ async function getLeaderboard(guildId, limit = 10) {
   // Limit aus RankConfig lesen falls verfügbar
   const rankConfig  = await RankConfig.findOne({ guildId });
   const resolvedLim = rankConfig?.leaderboard?.pageSize ?? limit;
-  return User.find({ guildId }).sort({ xp: -1 }).limit(resolvedLim);
+  return User.find({ guildId, xp: { $gt: 0 } }).sort({ xp: -1 }).limit(resolvedLim);
 }
 
 // ─── Fortschritts-Helfer ──────────────────────────────────────────────────────

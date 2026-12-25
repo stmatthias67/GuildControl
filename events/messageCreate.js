@@ -34,7 +34,7 @@ module.exports = {
     // Bots & DMs ignorieren
     if (message.author.bot || !message.guild) return;
 
-    countMessage(message.guild.id);
+    countMessage(message.guild.id, message.author.id);
 
     // ── AutoMod ──────────────────────────────────────────────────────────────
     try {

@@ -29,7 +29,7 @@ function computeValue(type, guild) {
     case 'boosts':
       return guild.premiumSubscriptionCount || 0;
     case 'online':
-      return guild.members.cache.filter(m => m.presence?.status && m.presence.status !== 'offline').size;
+      return guild.approximatePresenceCount ?? 0; // Zahl von Discord, braucht keinen Presence-Intent
     case 'channels':
       return guild.channels.cache.size;
     case 'roles':
@@ -54,7 +54,7 @@ async function syncChannelExistence(client, guildId) {
 
   let guild;
   try {
-    guild = await client.guilds.fetch(guildId);
+    guild = await client.guilds.fetch({ guild: guildId, force: true });
   } catch (err) {
     console.error('[statsUpdater] Guild nicht gefunden:', guildId, err.message);
     return false;
@@ -114,7 +114,7 @@ async function refreshStatsChannelNames(client, guildId) {
   if (!config || !config.channels.length) return;
 
   try {
-    const guild = await client.guilds.fetch(guildId);
+    const guild = await client.guilds.fetch({ guild: guildId, force: true });
     await guild.members.fetch().catch(logCatch('statsUpdater.fetch'));
 
     for (const entry of config.channels) {
@@ -165,4 +165,5 @@ module.exports = {
   fullSyncGuild,
   syncChannelExistence,
   refreshStatsChannelNames,
+  computeValue,
 };
