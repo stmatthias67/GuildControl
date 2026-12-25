@@ -165,6 +165,20 @@ const small = Array.from({ length: 23 }, () => new EmbedBuilder().setTitle('x'))
 assert.deepStrictEqual(bundle(small).map((m) => m.length), [10, 10, 3]);
 assert.strictEqual(bundle([1, 2, 3].map(() => new EmbedBuilder().setDescription('x'.repeat(3000)))).length, 3); // 6000 Zeichen je Nachricht
 
-console.log('✅ Sprache, Zeitzonen, Schutz, Lockdown, Zähler, Einladungen und Wochen-Report, Moderation und Protokoll rechnen richtig');
+// ── Tickets ──
+const { nextTicketStep, pickAssignee } = require('../utils/ticketManager');
+const auto = { alertMinutes: 30, remindHours: 24, closeHours: 48 };
+const ago = (ms) => new Date(t0 - ms);
+assert.strictEqual(nextTicketStep({ createdAt: ago(31 * UNITS.m) }, auto, t0), 'alert'); // noch nie beantwortet
+assert.strictEqual(nextTicketStep({ createdAt: ago(31 * UNITS.m), alertedAt: ago(UNITS.m) }, auto, t0), null);
+assert.strictEqual(nextTicketStep({ createdAt: ago(9 * UNITS.d), lastUserMessageAt: ago(UNITS.m), lastStaffMessageAt: ago(3 * UNITS.d) }, auto, t0), null); // Nutzer wartet, nicht schließen
+assert.strictEqual(nextTicketStep({ createdAt: ago(9 * UNITS.d), lastStaffMessageAt: ago(25 * UNITS.h) }, auto, t0), 'remind');
+assert.strictEqual(nextTicketStep({ createdAt: ago(9 * UNITS.d), lastStaffMessageAt: ago(49 * UNITS.h), remindedAt: ago(UNITS.d) }, auto, t0), 'close');
+assert.strictEqual(nextTicketStep({ createdAt: ago(9 * UNITS.d), lastStaffMessageAt: ago(49 * UNITS.h), autoDisabled: true }, auto, t0), null);
+assert.strictEqual(nextTicketStep({ createdAt: ago(9 * UNITS.d) }, { alertMinutes: 0, remindHours: 0, closeHours: 0 }, t0), null);
+assert.strictEqual(pickAssignee(['a', 'b', 'c'], { a: 2, b: 1, c: 3 }, 0), 'b');
+assert.strictEqual(pickAssignee(['a', 'b'], { a: 2, b: 2 }, 2), null); // alle am Limit
+
+console.log('✅ Sprache, Zeitzonen, Schutz, Lockdown, Zähler, Einladungen und Wochen-Report, Moderation, Protokoll und Tickets rechnen richtig');
   process.exit(0);
 })().catch((err) => { console.error(err); process.exit(1); });

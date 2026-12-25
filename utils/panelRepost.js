@@ -26,67 +26,67 @@ const ApplicationConfig = require('../models/ApplicationConfig');
 const SecurityConfig = require('../models/SecurityConfig');
 const { logCatch } = require('./errorLogger');
 
-/**
- * Postet das Ticket-Erstellen-Panel neu in createChannelId.
- * Löscht die vorherige Panel-Nachricht, falls noch vorhanden.
- */
-async function repostTicketPanel(client, guildId) {
-  const cfg = await TicketConfig.findOne({ guildId });
-  if (!cfg) throw new Error('TicketConfig nicht gefunden');
-  if (!cfg.createChannelId) throw new Error('Kein Erstell-Kanal konfiguriert');
-  if (!cfg.categories || cfg.categories.length === 0) {
-    throw new Error('Keine Ticket-Kategorien konfiguriert');
+/** Das Haupt-Panel im Erstell-Channel, mit allen Kategorien. */
+const mainPanel = (cfg) => ({
+  title: '🎫 Ticket erstellen',
+  description: 'Wähle eine Kategorie aus dem Menü um ein Ticket zu erstellen.\nUnser Team hilft dir so schnell wie möglich!',
+  channelId: cfg.createChannelId,
+  style: 'menu',
+  categoryIds: [],
+});
+
+function buildTicketPanel(cfg, panel) {
+  const categories = cfg.categories.filter((c) => !panel.categoryIds.length || panel.categoryIds.includes(c.id)).slice(0, 25);
+  if (!categories.length) throw new Error('Keine Ticket-Kategorien konfiguriert');
+  const embed = new EmbedBuilder()
+    .setTitle(panel.title || '🎫 Ticket erstellen')
+    .setColor(parseInt((panel.color || '#5865f2').slice(1), 16));
+  if (panel.description) embed.setDescription(panel.description);
+  if (cfg.maxTicketsPerUser > 0) embed.setFooter({ text: `Du kannst nur ${cfg.maxTicketsPerUser} offene(s) Ticket(s) gleichzeitig haben.` });
+
+  if (panel.style === 'buttons') {
+    const buttons = categories.map((c) => {
+      const button = new ButtonBuilder().setCustomId(`ticket-open-${c.id}`).setLabel(c.label.slice(0, 80)).setStyle(ButtonStyle.Primary);
+      return c.emoji ? button.setEmoji(c.emoji) : button;
+    });
+    const rows = [];
+    for (let i = 0; i < buttons.length; i += 5) rows.push(new ActionRowBuilder().addComponents(buttons.slice(i, i + 5)));
+    return { embeds: [embed], components: rows };
   }
-
-  const guild = await client.guilds.fetch(guildId);
-  const channel = await guild.channels.fetch(cfg.createChannelId).catch(logCatch('panelRepost.fetch'));
-  if (!channel) throw new Error('Erstell-Kanal nicht gefunden');
-
-  // Alte Panel-Nachricht löschen, falls noch vorhanden
-  if (cfg.panelChannelId && cfg.panelMessageId) {
-    try {
-      const oldChannel = await guild.channels.fetch(cfg.panelChannelId).catch(logCatch('panelRepost.fetch'));
-      if (oldChannel) {
-        const oldMessage = await oldChannel.messages.fetch(cfg.panelMessageId).catch(logCatch('panelRepost.fetch'));
-        if (oldMessage) await oldMessage.delete().catch(logCatch('panelRepost.delete'));
-      }
-    } catch (err) {
-      console.error('[panelRepost] Fehler beim Löschen des alten Ticket-Panels:', err.message);
-    }
-  }
-
-  const options = cfg.categories.map((c) =>
+  const options = categories.map((c) =>
     new StringSelectMenuOptionBuilder()
       .setLabel(c.label)
-      .setDescription(c.description || undefined)
+      .setDescription(c.description?.slice(0, 100) || undefined)
       .setValue(c.id)
       .setEmoji(c.emoji || undefined)
   );
+  return { embeds: [embed], components: [new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder().setCustomId('ticket-create-menu').setPlaceholder('Ticket-Art auswählen…').addOptions(options))] };
+}
 
-  const sent = await channel.send({
-    embeds: [
-      new EmbedBuilder()
-        .setTitle('🎫 Ticket erstellen')
-        .setDescription(
-          'Wähle eine Kategorie aus dem Menü um ein Ticket zu erstellen.\nUnser Team hilft dir so schnell wie möglich!'
-        )
-        .setColor(0x5865f2)
-        .setFooter({ text: `Du kannst nur ${cfg.maxTicketsPerUser} offene(s) Ticket(s) gleichzeitig haben.` }),
-    ],
-    components: [
-      new ActionRowBuilder().addComponents(
-        new StringSelectMenuBuilder()
-          .setCustomId('ticket-create-menu')
-          .setPlaceholder('Ticket-Art auswählen…')
-          .addOptions(options)
-      ),
-    ],
-  });
+/**
+ * Postet ein Ticket-Panel neu und löscht seine vorherige Nachricht.
+ * Ohne panelId das Haupt-Panel im Erstell-Channel.
+ */
+async function repostTicketPanel(client, guildId, panelId = null) {
+  const cfg = await TicketConfig.findOne({ guildId });
+  if (!cfg) throw new Error('TicketConfig nicht gefunden');
+  const panel = panelId ? cfg.panels.find((p) => p.id === panelId) : mainPanel(cfg);
+  if (!panel) throw new Error('Panel nicht gefunden');
+  if (!panel.channelId) throw new Error('Kein Channel für das Panel eingestellt');
 
-  cfg.panelChannelId = channel.id;
-  cfg.panelMessageId = sent.id;
-  await cfg.save();
+  const guild = await client.guilds.fetch(guildId);
+  const channel = await guild.channels.fetch(panel.channelId).catch(logCatch('panelRepost.fetch'));
+  if (!channel) throw new Error('Channel des Panels nicht gefunden');
 
+  const old = panelId ? cfg.panelMessages?.[panelId] : { channelId: cfg.panelChannelId, messageId: cfg.panelMessageId };
+  const sent = await channel.send(buildTicketPanel(cfg, panel)); // zuerst senden: schlägt das fehl, bleibt das alte Panel stehen
+  if (old?.channelId && old.messageId) {
+    await guild.channels.cache.get(old.channelId)?.messages.delete(old.messageId).catch(logCatch('panelRepost.delete'));
+  }
+  await TicketConfig.updateOne({ guildId }, { $set: panelId
+    ? { [`panelMessages.${panelId}`]: { channelId: channel.id, messageId: sent.id } }
+    : { panelChannelId: channel.id, panelMessageId: sent.id } });
   return { channelId: channel.id, messageId: sent.id };
 }
 

@@ -25,6 +25,7 @@ const {
 const { checkContent } = require('../utils/contentFilter');
 const { countMessage } = require('../utils/dailyStats');
 const { handleMessage } = require('../utils/customCommands');
+const { trackMessage } = require('../utils/ticketManager');
 const { logCatch, logCriticalError } = require('../utils/errorLogger');
 
 module.exports = {
@@ -35,6 +36,7 @@ module.exports = {
     if (message.author.bot || !message.guild) return;
 
     countMessage(message.guild.id, message.author.id);
+    await trackMessage(message).catch(logCatch('tickets.trackMessage'));
 
     // ── AutoMod ──────────────────────────────────────────────────────────────
     try {

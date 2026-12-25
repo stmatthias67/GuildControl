@@ -97,7 +97,7 @@ function startWebhookServer(client) {
 
       switch (panelType) {
         case 'ticket':
-          result = await repostTicketPanel(client, guildId);
+          result = await repostTicketPanel(client, guildId, formId);
           break;
 
         case 'application':

@@ -42,6 +42,7 @@ const { initReportSync } = require('./utils/reports');
 const { initModeration } = require('./utils/moderation');
 const { initTeamRequests } = require('./utils/teamRequests');
 const { initServerLog } = require('./utils/serverLog');
+const { initTickets } = require('./utils/ticketManager');
 const { patchRest, runInGuild, guildIdOf } = require('./utils/guildContext');
 const { localizeCommand } = require('./utils/i18n');
 require('./models/StatsConfig');
@@ -168,6 +169,7 @@ client.once("ready", async () => {
   initModeration(client);
   initTeamRequests(client);
   initServerLog(client);
+  initTickets(client).catch((err) => logCriticalError('tickets.init', err));
   initHeartbeat(client).catch((err) => logCriticalError('heartbeat.init', err));
   initInvites(client).catch((err) => logCriticalError('invites.init', err));
   cleanupTempChannels(client).catch((err) => logCriticalError('tempVoice.cleanup', err));
