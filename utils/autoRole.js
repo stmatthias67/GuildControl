@@ -14,4 +14,4 @@ function isAutoAssignable(role) {
   return Boolean(role?.editable) && !role.permissions.any(DANGEROUS);
 }
 
-module.exports = { isAutoAssignable };
+module.exports = { DANGEROUS, isAutoAssignable };

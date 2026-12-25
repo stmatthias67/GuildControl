@@ -18,6 +18,8 @@ const { isDue } = require('../utils/weeklyReport');
 const { COLORS } = require('../utils/uiTheme');
 const { computeValue } = require('../utils/statsUpdater');
 const { mayLockdown } = require('../commands/lockdown');
+const { planLockdown } = require('../utils/securityManager');
+const { Client, PermissionFlagsBits: P } = require('discord.js');
 const { countMessage, flush } = require('../utils/dailyStats');
 const DailyStat = require('../models/DailyStat');
 const User = require('../models/User');
@@ -90,6 +92,25 @@ assert.strictEqual(mayLockdown(memberWith(false, 'a')), false); // nichts einges
 assert.strictEqual(mayLockdown(memberWith(false, 'b'), ['b']), true);
 assert.strictEqual(mayLockdown(memberWith(true), []), true);
 assert.strictEqual(computeValue('online', { approximatePresenceCount: 12 }), 12);
+
+// ── Lockdown: Rollen mit eigener Erlaubnis, Team-Kanäle, Sprachkanäle ──
+const role = (id, ...bits) => ({ id, name: id, position: 1, permissions: String(bits.reduce((a, b) => a | b, 0n)) });
+const over = (id, allow, deny = 0n) => ({ id, type: 0, allow: String(allow), deny: String(deny) });
+const lockGuild = new Client({ intents: [] }).guilds._add({
+  id: '1', name: 'g', emojis: [], features: [],
+  roles: [role('1', P.ViewChannel, P.SendMessages, P.Connect), role('2'), role('3', P.ModerateMembers)], // 2 = Verified, 3 = Team
+  channels: [
+    { id: '10', type: 0, name: 'chat', permission_overwrites: [over('1', 0n, P.ViewChannel | P.SendMessages), over('2', P.ViewChannel | P.SendMessages), over('3', P.SendMessages)] },
+    { id: '11', type: 0, name: 'team', permission_overwrites: [over('1', 0n, P.ViewChannel), over('3', P.ViewChannel)] },
+    { id: '12', type: 0, name: 'regeln', permission_overwrites: [over('1', 0n, P.SendMessages)] },
+    { id: '13', type: 2, name: 'talk', permission_overwrites: [] },
+  ],
+});
+const lockPlan = planLockdown(lockGuild);
+assert.deepStrictEqual([...new Set(lockPlan.map((e) => e.channelId))], ['10', '13']); // Team- und Lese-Kanäle bleiben, wie sie sind
+assert.deepStrictEqual(lockPlan.find((e) => e.roleId === '2'), { channelId: '10', roleId: '2', before: { SendMessages: true }, during: { SendMessages: null } });
+assert.ok(!lockPlan.some((e) => e.roleId === '3'));
+assert.strictEqual(lockPlan.find((e) => e.channelId === '13').during.Connect, false);
 
 // ── Nachrichten je Mitglied ──
 (async () => {

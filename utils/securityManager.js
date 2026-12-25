@@ -16,9 +16,10 @@
  *   - logSecurityEvent()→ Security Log-Channel
  */
 
-const { EmbedBuilder, PermissionFlagsBits } = require("discord.js");
+const { ChannelType, EmbedBuilder, GuildFeature, PermissionFlagsBits } = require("discord.js");
 const SecurityConfig = require("../models/SecurityConfig");
 const { logCatch } = require('./errorLogger');
+const { DANGEROUS } = require('./autoRole');
 // 50013 (Bot fehlen Rechte) tritt im AutoMod bei jeder Nachricht erneut auf → nur einmal je guildId+Stelle pro 10 Min. loggen
 const MISSING_PERMS_INTERVAL_MS = 10 * 60_000;
 const missingPermsLogged = new Map(); // `${guildId}:${context}` → Zeitpunkt des letzten Logs
@@ -416,51 +417,100 @@ async function removeRaider(member, action) {
 
 // ── LOCKDOWN ──────────────────────────────────────────────────────────────────
 
+const LOCK_FLAGS = {
+  [ChannelType.GuildText]:         ["SendMessages", "SendMessagesInThreads"],
+  [ChannelType.GuildAnnouncement]: ["SendMessages", "SendMessagesInThreads"],
+  [ChannelType.GuildForum]:        ["SendMessages", "SendMessagesInThreads"],
+  [ChannelType.GuildMedia]:        ["SendMessages", "SendMessagesInThreads"],
+  [ChannelType.GuildVoice]:        ["Connect", "SendMessages"],
+  [ChannelType.GuildStageVoice]:   ["Connect", "SendMessages"],
+};
+const TEAM_PERMISSIONS = [...DANGEROUS, PermissionFlagsBits.MuteMembers, PermissionFlagsBits.MoveMembers];
+
 /**
- * Aktiviert den Server-Lockdown.
- * Sperrt alle öffentlichen Text-Channels für @everyone.
+ * Welche Rechte muss der Lockdown ändern? Eine Erlaubnis für eine Rolle (z. B. „Verified“) schlägt das
+ * Verbot für @everyone, deshalb wird sie mit aufgehoben. Team- und Bot-Rollen behalten ihre Erlaubnis.
+ * shortcut: Erlaubnisse für einzelne Personen bleiben bestehen, ändern falls ein Server sie für normale Mitglieder nutzt.
+ * @returns {{ channelId: string, roleId: string, before: object, during: object }[]}
+ */
+function planLockdown(guild) {
+  const everyone    = guild.roles.everyone;
+  const isTeam      = (role) => Boolean(role.tags?.botId) || role.permissions.any(TEAM_PERMISSIONS);
+  const memberRoles = guild.roles.cache.filter(role => role.id === everyone.id || !isTeam(role));
+  const plan = [];
+
+  for (const channel of guild.channels.cache.values()) {
+    const flags = LOCK_FLAGS[channel.type];
+    if (!flags) continue;
+    const can = (flag) => memberRoles.some(role => channel.permissionsFor(role).has(flag));
+    if (!can("ViewChannel") || !can(flags[0])) continue; // für Mitglieder ohnehin zu
+
+    for (const role of memberRoles.values()) {
+      const overwrite = channel.permissionOverwrites.cache.get(role.id);
+      const before = {}, during = {};
+      for (const flag of flags) {
+        const value  = overwrite?.allow.has(flag) ? true : overwrite?.deny.has(flag) ? false : null;
+        const locked = role.id === everyone.id ? false : value && null; // Erlaubnis weg, Verbot bleibt
+        if (value !== locked) { before[flag] = value; during[flag] = locked; }
+      }
+      if (Object.keys(during).length) plan.push({ channelId: channel.id, roleId: role.id, before, during });
+    }
+  }
+  return plan;
+}
+
+/** Setzt die Rechte aller Einträge und gibt die zurück, bei denen es nicht ging. */
+async function applyOverwrites(guild, entries, field, context) {
+  const failed = [];
+  await Promise.all(entries.map(async (entry) => {
+    try {
+      await guild.channels.cache.get(entry.channelId).permissionOverwrites.edit(entry.roleId, entry[field]);
+    } catch (err) { logCatch(context)(err); failed.push(entry); }
+  }));
+  return failed;
+}
+
+/**
+ * Aktiviert den Server-Lockdown: Mitglieder können nirgends mehr schreiben oder einem Sprachkanal
+ * beitreten, und Einladungen sind pausiert.
  * @param {Guild} guild
  * @param {string} activatedById  User-ID
  * @param {string} reason
+ * @returns {Promise<{ lockedChannels: number, invitesPaused: boolean }>}
  */
 async function activateLockdown(guild, activatedById, reason = "Kein Grund angegeben") {
-  // Schon aktiv: nicht noch einmal sperren, sonst geht die Liste der gesperrten Channels verloren.
+  const wasPaused = guild.features.includes(GuildFeature.InvitesDisabled);
+  // Schon aktiv: nicht noch einmal sperren, sonst geht der gemerkte Zustand der Channels verloren.
   const current = await SecurityConfig.findOne({ guildId: guild.id }).lean();
-  if (current?.lockdown?.active && current.lockdown.lockedChannelIds?.length) return current.lockdown.lockedChannelIds.length;
-
-  const cfg = await getConfig(guild.id);
-
-  // @everyone Rolle
-  const everyoneRole = guild.roles.everyone;
-
-  // Alle öffentlichen Text-Channels sperren
-  const lockedIds = [];
-  const channels  = guild.channels.cache.filter(
-    c => c.type === 0 && c.permissionsFor(everyoneRole)?.has(PermissionFlagsBits.SendMessages)
-  );
-
-  for (const [, channel] of channels) {
-    try {
-      await channel.permissionOverwrites.edit(everyoneRole, {
-        SendMessages: false
-      });
-      lockedIds.push(channel.id);
-    } catch (err) { logCatch('securityManager.lockChannel')(err); } // z. B. fehlende Rechte: nächster Channel
+  if (current?.lockdown?.active) {
+    return { lockedChannels: current.lockdown.lockedChannelIds?.length ?? 0, invitesPaused: wasPaused };
   }
 
-  // Config updaten
-  await SecurityConfig.findOneAndUpdate(
+  const cfg  = await getConfig(guild.id);
+  const plan = planLockdown(guild);
+
+  // Erst merken, dann sperren: Nach einem Absturz mittendrin lässt sich alles wieder öffnen.
+  await SecurityConfig.updateOne(
     { guildId: guild.id },
     {
       "lockdown.active":           true,
       "lockdown.activatedAt":      new Date(),
       "lockdown.activatedBy":      activatedById,
       "lockdown.reason":           reason,
-      "lockdown.lockedChannelIds": lockedIds,
+      "lockdown.lockedChannelIds": [...new Set(plan.map(e => e.channelId))],
+      "lockdown.overwrites":       plan.map(({ channelId, roleId, before }) => ({ channelId, roleId, before })),
+      "lockdown.pausedInvites":    !wasPaused,
     },
     { upsert: true }
   );
   clearCache(guild.id);
+
+  const [failed, paused] = await Promise.all([
+    applyOverwrites(guild, plan, "during", "securityManager.lockChannel"),
+    wasPaused || guild.disableInvites(true).catch(logCatch("securityManager.pauseInvites")),
+  ]);
+  const open      = new Set(failed.map(e => e.channelId));
+  const lockedIds = [...new Set(plan.map(e => e.channelId))].filter(id => !open.has(id));
 
   await logSecurityEvent(guild, cfg, {
     title: "🔒 SERVER LOCKDOWN AKTIVIERT",
@@ -469,34 +519,45 @@ async function activateLockdown(guild, activatedById, reason = "Kein Grund angeg
     fields: [
       { name: "Aktiviert von", value: `<@${activatedById}>`, inline: true },
       { name: "Grund",         value: reason,                inline: true },
+      { name: "Einladungen",   value: paused ? "pausiert" : "nicht pausiert", inline: true },
+      ...(open.size ? [{ name: "Nicht gesperrt", value: [...open].slice(0, 20).map(id => `<#${id}>`).join(" ") }] : []),
     ]
   });
-  return lockedIds.length;
+  return { lockedChannels: lockedIds.length, invitesPaused: Boolean(paused) };
 }
 
 /**
- * Hebt den Server-Lockdown auf.
+ * Hebt den Server-Lockdown auf und stellt die vorherigen Rechte wieder her.
+ * Klappt das nicht überall, bleibt der Lockdown für den Rest aktiv und lässt sich noch einmal aufheben.
  * @param {Guild} guild
  * @param {string} liftedById
  */
 async function liftLockdown(guild, liftedById) {
-  const cfg = await SecurityConfig.findOne({ guildId: guild.id });
+  const cfg = await SecurityConfig.findOne({ guildId: guild.id }).lean();
   if (!cfg?.lockdown?.active) return;
 
-  const lockedIds   = cfg.lockdown.lockedChannelIds || [];
-  const everyoneRole = guild.roles.everyone;
+  const { lockedChannelIds = [], overwrites = [], pausedInvites } = cfg.lockdown;
+  // Lockdowns von vor dem 25.12.2026 haben nur @everyone gesperrt und keinen Zustand gemerkt.
+  const saved = overwrites.length ? overwrites
+    : lockedChannelIds.map(channelId => ({ channelId, roleId: guild.id, before: { SendMessages: null } }));
+  const entries = saved.filter(e => guild.channels.cache.has(e.channelId) && guild.roles.cache.has(e.roleId));
 
-  for (const channelId of lockedIds) {
-    const channel = guild.channels.cache.get(channelId);
-    if (!channel) continue;
-    try {
-      await channel.permissionOverwrites.edit(everyoneRole, {
-        SendMessages: null // Zurücksetzen auf Kategorie/Default
-      });
-    } catch (err) { logCatch('securityManager.unlockChannel')(err); }
+  const [failed, resumed] = await Promise.all([
+    applyOverwrites(guild, entries, "before", "securityManager.unlockChannel"),
+    !pausedInvites || guild.disableInvites(false).catch(logCatch("securityManager.resumeInvites")),
+  ]);
+
+  if (failed.length || !resumed) {
+    await SecurityConfig.updateOne({ guildId: guild.id }, {
+      "lockdown.lockedChannelIds": [...new Set(failed.map(e => e.channelId))],
+      "lockdown.overwrites":       failed,
+      "lockdown.pausedInvites":    !resumed,
+    });
+    clearCache(guild.id);
+    throw new Error(`Lockdown nur teilweise aufgehoben: ${failed.length} Rechte offen, Einladungen ${resumed ? "ok" : "noch pausiert"}`);
   }
 
-  await SecurityConfig.findOneAndUpdate(
+  await SecurityConfig.updateOne(
     { guildId: guild.id },
     {
       "lockdown.active":           false,
@@ -504,13 +565,16 @@ async function liftLockdown(guild, liftedById) {
       "lockdown.activatedBy":      null,
       "lockdown.reason":           null,
       "lockdown.lockedChannelIds": [],
+      "lockdown.overwrites":       [],
+      "lockdown.pausedInvites":    false,
     }
   );
   clearCache(guild.id);
 
+  const unlocked = new Set(entries.map(e => e.channelId)).size;
   await logSecurityEvent(guild, cfg, {
     title: "🔓 Lockdown aufgehoben",
-    description: `Der Server-Lockdown wurde aufgehoben.\n**${lockedIds.length}** Channels entsperrt.`,
+    description: `Der Server-Lockdown wurde aufgehoben.\n**${unlocked}** Channels entsperrt.`,
     color: 0x57f287,
     fields: [
       { name: "Aufgehoben von", value: `<@${liftedById}>`, inline: true },
@@ -529,6 +593,7 @@ module.exports = {
   checkCaps,
   checkRaid,
   applyPunishment,
+  planLockdown,
   activateLockdown,
   liftLockdown,
   logSecurityEvent,

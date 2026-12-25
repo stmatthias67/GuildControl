@@ -13,10 +13,10 @@ module.exports = {
   // Ohne Standard-Berechtigung: Discord würde den Befehl sonst vor den Lockdown-Rollen verstecken.
   data: new SlashCommandBuilder()
     .setName('lockdown')
-    .setDescription('Sperrt oder öffnet alle öffentlichen Text-Kanäle')
-    .addSubcommand((sub) => sub.setName('an').setDescription('Sperrt alle öffentlichen Text-Kanäle')
+    .setDescription('Sperrt den Server für Mitglieder oder öffnet ihn wieder')
+    .addSubcommand((sub) => sub.setName('an').setDescription('Niemand kann schreiben, Sprachkanälen oder dem Server beitreten')
       .addStringOption((option) => option.setName('reason').setDescription('Warum wird gesperrt?').setMaxLength(500)))
-    .addSubcommand((sub) => sub.setName('aus').setDescription('Öffnet die gesperrten Kanäle wieder')),
+    .addSubcommand((sub) => sub.setName('aus').setDescription('Stellt alles wieder so her wie vorher')),
   mayLockdown,
 
   async execute(interaction) {
@@ -30,8 +30,10 @@ module.exports = {
     const active = Boolean(config?.lockdown?.active);
     if (options.getSubcommand() === 'an') {
       if (active) return interaction.editReply({ content: '❌ Der Lockdown ist schon aktiv.' });
-      const locked = await activateLockdown(guild, user.id, options.getString('reason') ?? undefined);
-      return interaction.editReply({ content: `🔒 Lockdown aktiv, **${locked}** Kanäle gesperrt.` });
+      const { lockedChannels, invitesPaused } = await activateLockdown(guild, user.id, options.getString('reason') ?? undefined);
+      return interaction.editReply({
+        content: `🔒 Lockdown aktiv, **${lockedChannels}** Kanäle gesperrt.\n${invitesPaused ? 'Einladungen sind pausiert.' : '⚠️ Einladungen konnten nicht pausiert werden. Dem Bot fehlt „Server verwalten“.'}`,
+      });
     }
 
     if (!active) return interaction.editReply({ content: '❌ Es ist kein Lockdown aktiv.' });

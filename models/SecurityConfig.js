@@ -102,8 +102,11 @@ const LockdownSchema = new Schema({
   activatedAt:      { type: Date, default: null },
   activatedBy:      { type: String, default: null }, // User ID
   reason:           { type: String, default: null },
-  // Channels die beim Lockdown gesperrt werden (leer = alle öffentlichen)
+  // Channels, die der Lockdown gesperrt hat
   lockedChannelIds: { type: [String], default: [] },
+  // Rechte vor dem Lockdown, zum Wiederherstellen: { channelId, roleId, before: { SendMessages: true|false|null } }
+  overwrites:       { type: [Schema.Types.Mixed], default: [] },
+  pausedInvites:    { type: Boolean, default: false }, // vom Lockdown pausiert, nicht schon vorher
 }, { _id: false });
 
 // ── Security Rollen ───────────────────────────────────────────────────────────

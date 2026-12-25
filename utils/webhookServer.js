@@ -130,10 +130,10 @@ function startWebhookServer(client) {
     }
     try {
       const guild = await client.guilds.fetch(guildId);
-      const lockedChannels = active
+      const result = active
         ? await activateLockdown(guild, userId, reason || 'Über das Dashboard aktiviert')
-        : (await liftLockdown(guild, userId), 0);
-      res.json({ success: true, active, lockedChannels });
+        : (await liftLockdown(guild, userId), { lockedChannels: 0 });
+      res.json({ success: true, active, ...result });
     } catch (err) {
       logCriticalError('webhook.lockdown', err, { guildId });
       res.status(500).json({ error: 'Lockdown fehlgeschlagen' });
