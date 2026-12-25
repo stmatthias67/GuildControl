@@ -33,6 +33,9 @@ const { initStatsUpdater } = require('./utils/statsUpdater');
 const { startWebhookServer } = require('./utils/webhookServer');
 const { initEngagementScheduler } = require('./utils/engagement');
 const { initGiveaways } = require('./utils/giveaways');
+const { initNews } = require('./utils/news');
+const { initRewards } = require('./utils/rewards');
+const { initSocial } = require('./utils/social');
 const { handleSlash, syncAllGuildCommands } = require('./utils/customCommands');
 const { cleanupTempChannels } = require('./utils/tempVoice');
 const { initPendingRoles } = require('./utils/welcome');
@@ -102,6 +105,8 @@ const client = new Client({
     GatewayIntentBits.GuildVoiceStates,
     GatewayIntentBits.GuildInvites, // Einladungs-Tracking
     GatewayIntentBits.GuildModeration, // Audit-Log für den Server-Schutz
+    // Status der Mitglieder für die Belohnungen. Ohne „Presence Intent“ im Developer Portal scheitert damit die Anmeldung, deshalb freiwillig.
+    ...(process.env.PRESENCE_INTENT === '1' ? [GatewayIntentBits.GuildPresences] : []),
   ],
 });
 patchRest(client); // Sprache und Embed-Farbe je Server
@@ -167,6 +172,9 @@ client.once("ready", async () => {
   startWebhookServer(client);
   initEngagementScheduler(client);
   initGiveaways(client);
+  initNews(client);
+  initRewards(client);
+  initSocial(client);
   initPendingRoles(client);
   initRetention();
   initScamList();

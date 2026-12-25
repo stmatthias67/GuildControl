@@ -22,6 +22,7 @@ const casinoCommand = require('../commands/casino');
 const { handleDutyInteraction } = require('../utils/duty');
 const { handleReportInteraction } = require('../utils/reports');
 const { handleGiveawayInteraction } = require('../utils/giveaways');
+const { handleSocialButton } = require('../utils/social');
 const { handleEventButton } = require('../utils/calendar');
 const { handleRequestInteraction } = require('../utils/teamRequests');
 const modlogsCommand = require('../commands/modlogs');
@@ -158,6 +159,12 @@ const ROUTES = [
     matches: (id) => id.startsWith('giveaway_'),
     handle: (interaction) => handleGiveawayInteraction(interaction),
     errorLabel: 'Giveaways',
+  },
+  {
+    name: 'social',
+    matches: (id) => id.startsWith('social_'),
+    handle: (interaction) => handleSocialButton(interaction),
+    errorLabel: 'Benachrichtigungen',
   },
   {
     name: 'calendar',

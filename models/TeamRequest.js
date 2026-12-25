@@ -1,11 +1,11 @@
 'use strict';
 const { Schema, model } = require('mongoose');
 
-// Anliegen, über die das Team entscheidet: Einspruch, Kummerkasten, Abwesenheit.
+// Anliegen, über die das Team entscheidet: Einspruch, Kummerkasten, Abwesenheit, Registrierung im Club.
 // Identisch zu lib/models/TeamRequest.ts im Web-Repo.
 const TeamRequestSchema = new Schema({
   guildId: { type: String, required: true },
-  kind: { type: String, enum: ['appeal', 'feedback', 'absence'], required: true },
+  kind: { type: String, enum: ['appeal', 'feedback', 'absence', 'club'], required: true },
   userId: { type: String, default: null }, // null = anonym
   text: { type: String, required: true },
   category: { type: String, default: '' },
@@ -13,6 +13,7 @@ const TeamRequestSchema = new Schema({
   from: { type: Date, default: null }, // Abwesenheit
   to: { type: Date, default: null },
   active: { type: Boolean, default: false }, // Abwesenheit läuft gerade, die Rolle ist vergeben
+  nickname: { type: String, default: '' }, // Registrierung: neuer Name nach der Zusage
   codeHash: { type: String, default: null }, // Kummerkasten: Geheimcode für die Antwort
   status: { type: String, enum: ['open', 'accepted', 'rejected'], default: 'open' },
   handledBy: { type: String, default: null },

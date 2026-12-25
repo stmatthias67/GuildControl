@@ -2,7 +2,7 @@
 
 /**
  * teamRequests.js
- * Anliegen, über die das Team entscheidet: Einsprüche gegen Strafen, Kummerkasten und Abwesenheiten.
+ * Anliegen, über die das Team entscheidet: Einsprüche gegen Strafen, Kummerkasten, Abwesenheiten und Registrierungen im Club.
  * Entschieden wird im Team-Channel oder im Dashboard (syncPending), ausgeführt immer hier.
  */
 
@@ -19,6 +19,7 @@ const { COLORS } = require('./uiTheme');
 const { runInGuild, enterGuild, getTimeZone } = require('./guildContext');
 const { zonedToDate } = require('./zonedTime');
 const { UNITS } = require('./duration');
+const { buildForm, readForm } = require('./forms');
 const { every } = require('./scheduler');
 const { logCatch } = require('./errorLogger');
 
@@ -29,6 +30,7 @@ const KINDS = {
   appeal: { section: 'appeals', title: '⚖️ Einspruch', permission: PermissionFlagsBits.ModerateMembers },
   feedback: { section: 'feedback', title: '📮 Kummerkasten', permission: PermissionFlagsBits.ManageGuild },
   absence: { section: 'absences', title: '🏖️ Abwesenheit', permission: PermissionFlagsBits.ManageGuild },
+  club: { section: 'club', title: '📝 Registrierung', permission: PermissionFlagsBits.ManageNicknames },
 };
 const STATUS = {
   open: { label: '🟡 Offen', color: COLORS.warning },
@@ -49,6 +51,7 @@ function buildRequestMessage(request, event = null) {
     { name: 'Status', value: STATUS[request.status].label, inline: true },
   );
   if (request.category) embed.addFields({ name: 'Kategorie', value: request.category.slice(0, 100), inline: true });
+  if (request.nickname) embed.addFields({ name: 'Neuer Name', value: request.nickname, inline: true });
   if (request.from) embed.addFields({ name: 'Zeitraum', value: `${day(request.from)} – ${day(request.to)}`, inline: true });
   if (event) embed.addFields({ name: 'Strafe', value: `${ACTIONS[event.type].title} (${caseLabel(event)})\n${event.reason.slice(0, 500) || '–'}` });
   embed.setDescription(request.text.slice(0, 4000));
@@ -84,6 +87,7 @@ async function carryOut(client, request) {
   if (request.kind === 'appeal' && request.status === 'accepted' && event) {
     await undo(guild, event, { actorId: request.handledBy, reason: `Einspruch angenommen (${caseLabel(event)})` });
   }
+  if (request.kind === 'club' && request.status === 'accepted') await registerMember(guild, request);
   if (request.userId) {
     const user = await client.users.fetch(request.userId).catch(logCatch('requests.fetchUser'));
     const embed = new EmbedBuilder()
@@ -96,6 +100,14 @@ async function carryOut(client, request) {
   }
   const channel = request.messageId && guild.channels.cache.get(request.channelId);
   if (channel) await channel.messages.edit(request.messageId, buildRequestMessage(request, event)).catch(logCatch('requests.edit'));
+}
+
+/** Registrierung angenommen: Name setzen und Rolle geben. */
+async function registerMember(guild, request) {
+  const member = await guild.members.fetch(request.userId).catch(ignoreCode(10007));
+  const { roleId } = (await getCommunity(guild.id)).club;
+  if (request.nickname) await member?.setNickname(request.nickname, 'Registrierung').catch(logCatch('requests.nickname'));
+  if (roleId) await member?.roles.add(roleId, 'Registrierung').catch(logCatch('requests.clubRole'));
 }
 
 async function syncRequests(client) {
@@ -212,6 +224,35 @@ async function requestAbsence(interaction, { from, to, reason }) {
   return interaction.editReply({ content: '✅ Deine Abwesenheit ist eingetragen. Das Team entscheidet darüber und du bekommst eine DM.' });
 }
 
+/** "{1} | {2}" → Antworten eingesetzt, auf die 32 Zeichen von Discord gekürzt. */
+const buildNickname = (template, answers) => template.replace(/\{(\d)\}/g, (_, n) => answers[n - 1]?.value.trim() ?? '').replace(/\s+/g, ' ').trim().slice(0, 32);
+
+async function openClubModal(interaction) {
+  const { club } = await getCommunity(interaction.guildId);
+  if (!club.enabled || !club.questions.length) return interaction.reply({ content: '❌ Die Registrierung ist auf diesem Server ausgeschaltet.', ephemeral: true });
+  return interaction.showModal(buildForm('request_clubmodal', club.title || 'Registrierung', club.questions));
+}
+
+async function submitClub(interaction) {
+  await interaction.deferReply({ ephemeral: true });
+  const { club } = await getCommunity(interaction.guildId);
+  const userId = interaction.user.id;
+  if (await TeamRequest.exists({ guildId: interaction.guildId, kind: 'club', userId, status: 'open' })) return interaction.editReply({ content: '⏳ Deine Registrierung wird noch geprüft.' });
+  const { answers } = readForm(interaction.fields, club.questions);
+  const request = await submitRequest(interaction.guild, {
+    kind: 'club', userId, nickname: buildNickname(club.nickname, answers), text: answers.map((a) => `**${a.label}:** ${a.value || '–'}`).join('\n'),
+    ...(club.autoAccept && { status: 'accepted', closedAt: new Date() }),
+  });
+  if (!club.autoAccept) return interaction.editReply({ content: '✅ Deine Registrierung ist beim Team angekommen. Du bekommst die Entscheidung per DM.' });
+  await registerMember(interaction.guild, request);
+  return interaction.editReply({ content: '✅ Du bist registriert.' });
+}
+
+function buildClubPanel(club) {
+  const embed = new EmbedBuilder().setColor(COLORS.primary).setTitle(club.title || 'Registrierung').setDescription(club.text || 'Klicke auf den Knopf und beantworte ein paar kurze Fragen.');
+  return { embeds: [embed], components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('request_club').setLabel('Registrieren').setStyle(ButtonStyle.Success))] };
+}
+
 async function openAppealModal(interaction, eventId) {
   const event = await ModerationEvent.findById(eventId).lean();
   if (!event || event.targetId !== interaction.user.id || !APPEALABLE.includes(event.type)) return interaction.reply({ content: '❌ Diese Strafe gibt es nicht mehr.', ephemeral: true });
@@ -242,6 +283,8 @@ async function handleRequestInteraction(interaction) {
   const [, action, id] = interaction.customId.split('_');
   if (action === 'appeal') return openAppealModal(interaction, id);
   if (action === 'appealmodal') return submitAppeal(interaction, id);
+  if (action === 'club') return openClubModal(interaction);
+  if (action === 'clubmodal') return submitClub(interaction);
   if (action === 'feedbackmodal') return submitFeedback(interaction, id === 'anon');
 
   const [decision, isModal] = [action.replace('modal', ''), action.endsWith('modal')];
@@ -263,5 +306,5 @@ async function handleRequestInteraction(interaction) {
 }
 
 module.exports = {
-  buildRequestMessage, handleRequestInteraction, initTeamRequests, openFeedbackModal, readFeedbackAnswer, requestAbsence, parseDay, hashCode,
+  buildClubPanel, buildNickname, buildRequestMessage, handleRequestInteraction, initTeamRequests, openFeedbackModal, readFeedbackAnswer, requestAbsence, parseDay, hashCode,
 };

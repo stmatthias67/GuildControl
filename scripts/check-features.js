@@ -230,3 +230,32 @@ assert.deepStrictEqual([eventIn(2000), eventIn(600), eventIn(600, { announcedAt:
 console.log('✅ Sprache, Zeitzonen, Schutz, Lockdown, Zähler, Einladungen und Wochen-Report, Moderation, Protokoll und Tickets rechnen richtig');
   process.exit(0);
 })().catch((err) => { console.error(err); process.exit(1); });
+
+// ── Social Media, Belohnungen, Registrierung ──
+{
+  const { parseAccount, parseFeed } = require('../utils/socialSources');
+  const id = 'UC_x5XG1OV2P6uZZ5FSM9Ttw';
+  assert.deepStrictEqual(
+    ['GalaxyBotApp', '@GalaxyBotApp', 'https://www.youtube.com/@GalaxyBotApp/videos', `https://youtube.com/channel/${id}?x=1`, id, 'https://evil.example/@x', 'a b'].map((a) => parseAccount('youtube', a)),
+    ['@GalaxyBotApp', '@GalaxyBotApp', '@GalaxyBotApp', id, id, null, null],
+  );
+  assert.deepStrictEqual(['Phyroks_Live', 'https://www.twitch.tv/Phyroks_Live?a', 'https://evil.example/x', ''].map((a) => parseAccount('twitch', a)), ['phyroks_live', 'phyroks_live', null, null]);
+  const feed = parseFeed('<feed><title>Kanal</title><entry><yt:videoId>abc</yt:videoId><title>A &amp; B &quot;C&quot;</title><author><name>Kanal</name></author><published>2026-12-23T20:00:01+00:00</published></entry></feed>');
+  assert.deepStrictEqual(feed, { name: 'Kanal', videos: [{ id: 'abc', title: 'A & B "C"', publishedAt: new Date('2026-12-23T20:00:01Z') }] });
+
+  const { matchesFilter } = require('../utils/social');
+  const filter = { games: ['Minecraft'], keywords: ['turnier'] };
+  assert.deepStrictEqual([{ game: 'minecraft', title: '' }, { game: '', title: 'Großes TURNIER' }, { game: 'Chess', title: 'hi' }].map((s) => matchesFilter(filter, s)), [true, true, false]);
+  assert.strictEqual(matchesFilter({ games: [], keywords: [] }, { game: '', title: '' }), true);
+
+  const { dueRoles } = require('../utils/rewards');
+  const rewards = { tagRoleId: 't', statusRoleId: 's', statusTexts: ['discord.gg/abc'] };
+  assert.deepStrictEqual([...dueRoles(rewards, { hasTag: true, status: 'komm auf Discord.gg/ABC' })], [['t', true], ['s', true]]);
+  assert.deepStrictEqual([...dueRoles(rewards, { hasTag: false, status: null })], [['t', false], ['s', null]]); // offline: Rolle bleibt, wie sie ist
+  const same = { ...rewards, statusRoleId: 't' };
+  assert.deepStrictEqual([{ hasTag: true, status: '' }, { hasTag: false, status: null }, { hasTag: false, status: '' }].map((m) => dueRoles(same, m).get('t')), [true, null, false]);
+
+  const { buildNickname } = require('../utils/teamRequests');
+  assert.strictEqual(buildNickname('{1} | {2} {3}', [{ value: ' Lina ' }, { value: 'Nord' }]), 'Lina | Nord');
+  assert.strictEqual(buildNickname('{1}', [{ value: 'x'.repeat(50) }]).length, 32);
+}

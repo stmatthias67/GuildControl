@@ -79,6 +79,54 @@ const CommunityConfigSchema = new Schema({
     remindMinutes: { type: Number, default: 15 },
     calendars: { type: [{ _id: false, id: String, name: String, color: { type: String, default: '#5865f2' }, channelId: { type: String, default: null } }], default: [] },
   },
+  social: { // Twitch und YouTube
+    enabled: { type: Boolean, default: false },
+    creators: {
+      type: [{
+        _id: false,
+        id: String,
+        platform: { type: String, enum: ['twitch', 'youtube'], default: 'youtube' },
+        account: { type: String, default: '' }, // Name oder Link
+        channelId: { type: String, default: null },
+        pingRoleId: { type: String, default: null },
+        text: { type: String, default: '' }, // Stream, leer = Standardtext
+        videoText: { type: String, default: '' },
+        videos: { type: Boolean, default: true }, // nur YouTube
+        shorts: { type: Boolean, default: true },
+        streams: { type: Boolean, default: true },
+        games: { type: [String], default: [] }, // nur dann erwähnen, leer = immer
+        keywords: { type: [String], default: [] },
+        memberId: { type: String, default: null }, // bekommt liveRoleId, solange der Stream läuft
+        liveRoleId: { type: String, default: null },
+        event: { type: Boolean, default: false },
+        infoCategoryId: { type: String, default: null }, // hier entstehen Info-Kanäle mit Titel, Zuschauern und Dauer
+        vod: { type: Boolean, default: false }, // nur Twitch
+        scheduleChannelId: { type: String, default: null }, // nur Twitch
+      }],
+      default: [],
+    },
+  },
+  rewards: {
+    enabled: { type: Boolean, default: false },
+    tagRoleId: { type: String, default: null }, // trägt den Server-Tag
+    statusRoleId: { type: String, default: null }, // nennt einen der Texte im Status
+    statusTexts: { type: [String], default: [] },
+    channelId: { type: String, default: null },
+  },
+  club: { // Mitglieder registrieren: Formular, Entscheidung, Name und Rolle
+    enabled: { type: Boolean, default: false },
+    panelChannelId: { type: String, default: null },
+    title: { type: String, default: 'Registrierung' },
+    text: { type: String, default: '' },
+    questions: {
+      type: [{ _id: false, id: String, label: String, type: { type: String, enum: ['short', 'long', 'select'], default: 'short' }, required: { type: Boolean, default: true }, placeholder: { type: String, default: '' }, options: { type: [String], default: [] } }],
+      default: [],
+    },
+    nickname: { type: String, default: '{1}' }, // {1} = Antwort auf Frage 1, leer = Name bleibt
+    roleId: { type: String, default: null },
+    channelId: { type: String, default: null }, // hier entscheidet das Team
+    autoAccept: { type: Boolean, default: false },
+  },
   serverLog: {
     enabled: { type: Boolean, default: false },
     mode: { type: String, enum: ['channel', 'forum'], default: 'channel' },

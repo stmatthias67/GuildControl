@@ -26,6 +26,8 @@ const ApplicationConfig = require('../models/ApplicationConfig');
 const SecurityConfig = require('../models/SecurityConfig');
 const VoiceConfig = require('../models/VoiceConfig');
 const { buildDutyPanel } = require('./duty');
+const { buildClubPanel } = require('./teamRequests');
+const { getCommunity, forgetCommunity } = require('./communityConfig');
 const { logCatch } = require('./errorLogger');
 
 /** Das Haupt-Panel im Erstell-Channel, mit allen Kategorien. */
@@ -202,21 +204,33 @@ async function repostVerifyPanel(client, guildId) {
   return { channelId: channel.id, messageId: sent.id };
 }
 
-/** Postet das Dienst-Panel im eingestellten Channel, das alte (unter den letzten 50 Nachrichten) verschwindet. */
-async function repostDutyPanel(client, guildId) {
-  const cfg = await VoiceConfig.findOne({ guildId });
-  if (!cfg?.duty.enabled || !cfg.duty.channelId) throw new Error('Dienst-Modus oder Channel ist nicht eingestellt');
-  const channel = await client.channels.fetch(cfg.duty.channelId);
-  if (channel?.guildId !== guildId) throw new Error('Channel für das Dienst-Panel nicht gefunden');
+/** Postet ein Panel mit einem Knopf, das alte (unter den letzten 50 Nachrichten) verschwindet. */
+async function repostButtonPanel(client, guildId, channelId, customId, panel) {
+  const channel = await client.channels.fetch(channelId);
+  if (channel?.guildId !== guildId) throw new Error('Channel für das Panel nicht gefunden');
   const recent = await channel.messages.fetch({ limit: 50 });
   for (const m of recent.values()) {
-    if (m.author.id === client.user.id && m.components.some((row) => row.components?.some((c) => c.customId === 'duty_on'))) await m.delete().catch(logCatch('panelRepost.delete'));
+    if (m.author.id === client.user.id && m.components.some((row) => row.components?.some((c) => c.customId === customId))) await m.delete().catch(logCatch('panelRepost.delete'));
   }
-  const sent = await channel.send(buildDutyPanel());
+  const sent = await channel.send(panel);
   return { channelId: channel.id, messageId: sent.id };
 }
 
+async function repostDutyPanel(client, guildId) {
+  const cfg = await VoiceConfig.findOne({ guildId });
+  if (!cfg?.duty.enabled || !cfg.duty.channelId) throw new Error('Dienst-Modus oder Channel ist nicht eingestellt');
+  return repostButtonPanel(client, guildId, cfg.duty.channelId, 'duty_on', buildDutyPanel());
+}
+
+async function repostClubPanel(client, guildId) {
+  forgetCommunity(guildId); // gerade erst gespeichert
+  const { club } = await getCommunity(guildId);
+  if (!club.enabled || !club.panelChannelId || !club.questions.length) throw new Error('Registrierung, Channel oder Fragen sind nicht eingestellt');
+  return repostButtonPanel(client, guildId, club.panelChannelId, 'request_club', buildClubPanel(club));
+}
+
 module.exports = {
+  repostClubPanel,
   repostDutyPanel,
   repostTicketPanel,
   repostApplicationForm,

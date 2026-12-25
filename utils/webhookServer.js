@@ -18,7 +18,7 @@ const { loadInvites } = require('./invites');
 const { activateLockdown, liftLockdown } = require('./securityManager');
 const { createTeamRoles } = require('./teamRoles');
 const { logCriticalError } = require('./errorLogger');
-const { repostTicketPanel, repostApplicationForm, repostVerifyPanel, repostDutyPanel } = require('./panelRepost');
+const { repostTicketPanel, repostApplicationForm, repostVerifyPanel, repostClubPanel, repostDutyPanel } = require('./panelRepost');
 
 function verifySecret(req, res, next) {
   const auth = req.headers['authorization'] || '';
@@ -109,6 +109,10 @@ function startWebhookServer(client) {
 
         case 'verify':
           result = await repostVerifyPanel(client, guildId);
+          break;
+
+        case 'club':
+          result = await repostClubPanel(client, guildId);
           break;
 
         case 'duty':
