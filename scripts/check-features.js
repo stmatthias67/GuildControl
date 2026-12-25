@@ -259,3 +259,25 @@ console.log('✅ Sprache, Zeitzonen, Schutz, Lockdown, Zähler, Einladungen und 
   assert.strictEqual(buildNickname('{1} | {2} {3}', [{ value: ' Lina ' }, { value: 'Nord' }]), 'Lina | Nord');
   assert.strictEqual(buildNickname('{1}', [{ value: 'x'.repeat(50) }]).length, 32);
 }
+
+// ── Öffentliche API und Webhooks ──
+{
+  const { isPublicAddress, postJson, publicLookup } = require('../utils/safeRequest');
+  const internal = ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', '::ffff:127.0.0.1', '::ffff:10.0.0.1', 'fd00::1', 'fe80::1', '64:ff9b::7f00:1', '2002:7f00:1::', 'x'];
+  assert.deepStrictEqual(internal.filter(isPublicAddress), []);
+  assert.deepStrictEqual(['1.1.1.1', '172.32.0.1', '2606:4700:4700::1111'].map(isPublicAddress), [true, true, true]);
+  const refused = ['http://example.com', 'https://127.0.0.1/x', 'https://[::1]/x', 'https://2130706433/', 'https://localhost/'];
+  Promise.all(refused.map((url) => assert.rejects(postJson(url, '{}'), /https-Adressen|nicht öffentlich/))).catch((err) => { console.error(err); process.exit(1); });
+  publicLookup('localhost', {}, (err) => assert.match(err.message, /nicht öffentlich/));
+
+  const { deliveriesFor } = require('../utils/publicApi');
+  const at = (s) => new Date(s * 1000);
+  const events = [
+    { _id: 'b', createdAt: at(20), edits: [{ at: at(25) }, { at: at(25) }, { at: at(99) }] },
+    { _id: 'a', createdAt: at(5), edits: [{ at: at(12) }] },
+  ];
+  assert.deepStrictEqual(
+    deliveriesFor(events, at(10), at(30)).map((d) => [d.event._id, d.type, d.at.getTime() / 1000]),
+    [['a', 'moderation.case_updated', 12], ['b', 'moderation.case_created', 20], ['b', 'moderation.case_updated', 25]],
+  );
+}

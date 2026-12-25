@@ -20,4 +20,12 @@ function every(ms, name, fn) {
   return setInterval(tick, ms);
 }
 
-module.exports = { every };
+/** Führt fn für alle Einträge aus, höchstens limit gleichzeitig. */
+async function inParallel(list, limit, fn) {
+  const queue = [...list];
+  await Promise.all(Array.from({ length: limit }, async () => {
+    while (queue.length) await fn(queue.shift());
+  }));
+}
+
+module.exports = { every, inParallel };

@@ -33,6 +33,7 @@ const { initStatsUpdater } = require('./utils/statsUpdater');
 const { startWebhookServer } = require('./utils/webhookServer');
 const { initEngagementScheduler } = require('./utils/engagement');
 const { initGiveaways } = require('./utils/giveaways');
+const { initPublicApi } = require('./utils/publicApi');
 const { initNews } = require('./utils/news');
 const { initRewards } = require('./utils/rewards');
 const { initSocial } = require('./utils/social');
@@ -173,6 +174,7 @@ client.once("ready", async () => {
   initEngagementScheduler(client);
   initGiveaways(client);
   initNews(client);
+  initPublicApi(client);
   initRewards(client);
   initSocial(client);
   initPendingRoles(client);

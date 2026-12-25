@@ -212,6 +212,7 @@ async function undo(guild, event, { actorId, reason, source = 'bot' }) {
   }
   const lifted = await ModerationEvent.create({ guildId: guild.id, type: UNDO[event.type], actorId, targetId: event.targetId, reason, source, meta: { of: event.caseNumber } });
   await postModLog(guild, caseEmbed(lifted));
+  return lifted;
 }
 
 const ignoreCode = (code) => (err) => {
@@ -359,6 +360,6 @@ async function runCommand(interaction, type, { durationMs = null, deleteDays = 0
 }
 
 module.exports = {
-  ACTIONS, APPEALABLE, MAX_DURATION_MS, caseLabel, caseEmbed, postModLog, punish, undo, findLevel, nextStep, isProtected,
+  ACTIONS, APPEALABLE, MAX_DURATION_MS, caseLabel, caseEmbed, findProblem, postModLog, punish, undo, findLevel, nextStep, isProtected,
   trackManual, suggestReasons, runCommand, initModeration, ignoreCode,
 };

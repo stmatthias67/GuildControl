@@ -20,7 +20,7 @@ const { ignoreCode } = require('./moderation');
 const { runInGuild } = require('./guildContext');
 const { COLORS } = require('./uiTheme');
 const { UNITS, formatDuration } = require('./duration');
-const { every } = require('./scheduler');
+const { every, inParallel } = require('./scheduler');
 const { logCatch, logCriticalError } = require('./errorLogger');
 
 const TICK_MS = 60_000;
@@ -223,14 +223,6 @@ async function postSchedule(guild, creator, state) {
 
 // ── Durchgang ────────────────────────────────────────────────────────────────
 
-/** Führt fn für alle Einträge aus, höchstens PARALLEL gleichzeitig. */
-async function inParallel(list, fn) {
-  const queue = [...list];
-  await Promise.all(Array.from({ length: PARALLEL }, async () => {
-    while (queue.length) await fn(queue.shift());
-  }));
-}
-
 /** Sucht das Konto zu einem neuen oder geänderten Eintrag. */
 async function connect({ guild, creator, state }) {
   const account = source.parseAccount(creator.platform, creator.account);
@@ -266,14 +258,14 @@ async function loadJobs(client) {
 
 async function tick(client) {
   const jobs = await loadJobs(client);
-  await inParallel(jobs.filter((j) => j.state.account !== `${j.creator.platform}:${j.creator.account}`), (j) => runInGuild(j.guild.id, () => connect(j)).catch(logCatch('social.connect')));
+  await inParallel(jobs.filter((j) => j.state.account !== `${j.creator.platform}:${j.creator.account}`), PARALLEL, (j) => runInGuild(j.guild.id, () => connect(j)).catch(logCatch('social.connect')));
   const ready = jobs.filter((j) => j.state.accountId);
   const on = (platform) => ready.filter((j) => j.creator.platform === platform);
   const unique = (list) => [...new Set(list)];
 
   // shortcut: ein Abruf je Kanal und Minute, ab ein paar tausend Kanälen auf Webhooks (EventSub, WebSub) umstellen
   const feeds = new Map();
-  await inParallel(unique(on('youtube').flatMap(({ creator, state }) => ['videos', 'shorts', 'streams'].filter((k) => creator[k]).map((k) => `${state.accountId}:${k}`))), async (key) => {
+  await inParallel(unique(on('youtube').flatMap(({ creator, state }) => ['videos', 'shorts', 'streams'].filter((k) => creator[k]).map((k) => `${state.accountId}:${k}`))), PARALLEL, async (key) => {
     const [channelId, kind] = key.split(':');
     // Fehlschlag: Eintrag fehlt, dann gilt auch hier niemand als offline
     await source.youtubeFeed(channelId, kind).then((feed) => feeds.set(key, feed)).catch(logCatch('social.feed'));
@@ -283,7 +275,7 @@ async function tick(client) {
   const newest = (job) => feeds.get(`${job.state.accountId}:streams`)?.videos.slice(0, 5).map((v) => v.id) ?? [];
   const youtubeLive = process.env.YOUTUBE_API_KEY ? await source.youtubeLive(unique(on('youtube').flatMap(newest))).catch(logCatch('social.youtube')) ?? null : null;
 
-  await inParallel(ready, ({ guild, creator, state }) => runInGuild(guild.id, async () => {
+  await inParallel(ready, PARALLEL, ({ guild, creator, state }) => runInGuild(guild.id, async () => {
     if (creator.platform === 'twitch') {
       if (twitchLive) await syncStream(guild, creator, state, twitchLive.get(state.accountId) ?? null);
       if (source.hasTwitch()) await postSchedule(guild, creator, state);

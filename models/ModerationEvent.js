@@ -26,6 +26,7 @@ moderationEventSchema.pre("save", async function assignCaseNumber() {
 moderationEventSchema.index({ guildId: 1, createdAt: -1 });
 moderationEventSchema.index({ guildId: 1, targetId: 1, createdAt: -1 });
 moderationEventSchema.index({ guildId: 1, caseNumber: -1 });
+moderationEventSchema.index({ guildId: 1, "edits.at": -1 });
 moderationEventSchema.index({ pending: 1, expiresAt: 1 }, { partialFilterExpression: { pending: true } });
 
 module.exports = mongoose.model("ModerationEvent", moderationEventSchema, "moderationevents");
