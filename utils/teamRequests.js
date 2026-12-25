@@ -240,7 +240,7 @@ async function submitClub(interaction) {
   if (await TeamRequest.exists({ guildId: interaction.guildId, kind: 'club', userId, status: 'open' })) return interaction.editReply({ content: '⏳ Deine Registrierung wird noch geprüft.' });
   const { answers } = readForm(interaction.fields, club.questions);
   const request = await submitRequest(interaction.guild, {
-    kind: 'club', userId, nickname: buildNickname(club.nickname, answers), text: answers.map((a) => `**${a.label}:** ${a.value || '–'}`).join('\n'),
+    kind: 'club', userId, nickname: buildNickname(club.nickname, answers), text: answers.map((a) => `${a.label}: ${a.value || '–'}`).join('\n'),
     ...(club.autoAccept && { status: 'accepted', closedAt: new Date() }),
   });
   if (!club.autoAccept) return interaction.editReply({ content: '✅ Deine Registrierung ist beim Team angekommen. Du bekommst die Entscheidung per DM.' });
