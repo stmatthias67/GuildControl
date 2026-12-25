@@ -69,6 +69,8 @@ const ApplicationSchema = new Schema({
 
 // Häufige Scheduler-Query: alle "scheduled" Termine, die bald starten
 ApplicationSchema.index({ status: 1, interviewAt: 1 });
+// Zweimal im selben Moment abgeschickt: nur eine offene Bewerbung je Formular
+ApplicationSchema.index({ guildId: 1, userId: 1, formId: 1 }, { unique: true, partialFilterExpression: { status: 'pending' } });
 ApplicationSchema.index({ trialEndsAt: 1 }, { partialFilterExpression: { trialEndsAt: { $type: 'date' }, trialAsked: false } });
 ApplicationSchema.index({ syncPending: 1 }, { partialFilterExpression: { syncPending: true } });
 

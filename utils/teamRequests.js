@@ -14,7 +14,7 @@ const {
 const TeamRequest = require('../models/TeamRequest');
 const ModerationEvent = require('../models/ModerationEvent');
 const { getCommunity } = require('./communityConfig');
-const { ACTIONS, APPEALABLE, caseLabel, undo, ignoreCode } = require('./moderation');
+const { ACTIONS, APPEALABLE, caseLabel, undo, ignoreCode, isOwnCase, OWN_CASE } = require('./moderation');
 const { COLORS } = require('./uiTheme');
 const { runInGuild, enterGuild, getTimeZone } = require('./guildContext');
 const { zonedToDate } = require('./zonedTime');
@@ -291,6 +291,7 @@ async function handleRequestInteraction(interaction) {
   const request = await TeamRequest.findOne({ _id: id, guildId: interaction.guildId });
   if (!request || request.status !== 'open') return interaction.reply({ content: '⚠️ Darüber wurde schon entschieden.', ephemeral: true });
   if (!interaction.memberPermissions?.has(KINDS[request.kind].permission)) return interaction.reply({ content: '❌ Dafür fehlt dir die Berechtigung.', ephemeral: true });
+  if (isOwnCase(interaction, request.userId)) return interaction.reply({ content: OWN_CASE, ephemeral: true });
   if (!isModal) {
     return interaction.showModal(new ModalBuilder().setCustomId(`request_${decision}modal_${id}`).setTitle(KINDS[request.kind].title.slice(0, 45)).addLabelComponents(
       new LabelBuilder().setLabel('Antwort (freiwillig)').setTextInputComponent(

@@ -6,7 +6,7 @@
  * Warn-Stufen, Bann auf Zeit und lange Mutes.
  */
 
-const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, AuditLogEvent } = require('discord.js');
+const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, AuditLogEvent, PermissionFlagsBits } = require('discord.js');
 const ModerationEvent = require('../models/ModerationEvent');
 const Warn = require('../models/warn');
 const CommunityConfig = require('../models/CommunityConfig');
@@ -38,6 +38,10 @@ const caseLabel = (event) => (event.caseNumber ? `#${event.caseNumber}` : '–')
 const stamp = (date) => `<t:${Math.floor(new Date(date).getTime() / 1000)}:f>`;
 
 // ── Prüfungen ────────────────────────────────────────────────────────────────
+
+const OWN_CASE = '❌ In eigener Sache entscheidet jemand anderes aus dem Team.';
+/** Geht es um die Person selbst? Wer den Server verwaltet, darf trotzdem entscheiden, sonst könnte es auf kleinen Servern niemand. */
+const isOwnCase = (interaction, userId) => interaction.user.id === userId && !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild);
 
 /** Schützt eine Rolle dieses Mitglied vor der Aktion? */
 function isProtected(config, member, type) {
@@ -361,5 +365,5 @@ async function runCommand(interaction, type, { durationMs = null, deleteDays = 0
 
 module.exports = {
   ACTIONS, APPEALABLE, MAX_DURATION_MS, caseLabel, caseEmbed, findProblem, postModLog, punish, undo, findLevel, nextStep, isProtected,
-  trackManual, suggestReasons, runCommand, initModeration, ignoreCode,
+  trackManual, suggestReasons, runCommand, initModeration, ignoreCode, isOwnCase, OWN_CASE,
 };

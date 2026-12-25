@@ -22,7 +22,7 @@ const GuildConfig = require('../models/GuildConfig');
 const { getTimeZone, enterGuild } = require('../utils/guildContext');
 const { zonedToDate } = require('../utils/zonedTime');
 const { UNITS } = require('../utils/duration');
-const { ignoreCode } = require('../utils/moderation');
+const { ignoreCode, isOwnCase, OWN_CASE } = require('../utils/moderation');
 const { logCriticalError } = require('../utils/errorLogger');
 
 const {
@@ -198,7 +198,11 @@ async function handleApplicationModalSubmit(interaction) {
     formLabel: form.label,
     answers: draft.answers,
     status: 'pending',
+  }).catch((err) => {
+    if (err.code !== 11000) throw err; // inzwischen schon eine abgeschickt, z. B. mit einem zweiten Entwurf
+    return null;
   });
+  if (!application) return interaction.editReply({ content: '⚠️ Du hast bereits eine laufende Bewerbung für dieses Formular.' });
 
   await interaction.editReply({ content: '✅ Deine Bewerbung wurde eingereicht! Du wirst benachrichtigt, sobald sie geprüft wurde.' });
 
@@ -240,6 +244,7 @@ async function handleReviewDecision(interaction, action, applicationId) {
   if (!application || application.status !== 'pending') {
     return interaction.reply({ content: '⚠️ Diese Bewerbung wurde bereits bearbeitet.', ephemeral: true });
   }
+  if (isOwnCase(interaction, application.userId)) return interaction.reply({ content: OWN_CASE, ephemeral: true });
 
   if (action === 'deny') {
     application.status = 'denied';
@@ -394,6 +399,7 @@ async function handleReschedule(interaction, applicationId) {
   if (!application || application.status !== 'cancelled') {
     return interaction.reply({ content: '⚠️ Dieser Vorgang ist nicht im richtigen Status.', ephemeral: true });
   }
+  if (isOwnCase(interaction, application.userId)) return interaction.reply({ content: OWN_CASE, ephemeral: true });
 
   const { buildProposeSlotsModal } = require('../utils/applicationBuilder');
   await interaction.showModal(buildProposeSlotsModal(application._id));
@@ -562,7 +568,7 @@ async function askTrialResult(client, application) {
   // Erst abhaken: Fehlt der Channel, fragt der Bot nicht alle 30 Sekunden erneut. Entscheiden geht auch im Dashboard.
   await Application.updateOne({ _id: application._id }, { $set: { trialAsked: true } });
   const { config } = await getForm(application);
-  const channel = config?.reviewChannelId && await client.channels.fetch(config.reviewChannelId);
+  const channel = config?.reviewChannelId && await fetchReviewChannel(client, config);
   await channel?.send(buildTrialMessage(application));
 }
 
@@ -590,6 +596,8 @@ async function handleTrialDecision(interaction, action, applicationId) {
   if (!config || !(await hasReviewerRole(interaction, config))) {
     return interaction.reply({ content: '❌ Du bist nicht berechtigt.', ephemeral: true });
   }
+  const candidate = await Application.findById(applicationId, { userId: 1 });
+  if (candidate && isOwnCase(interaction, candidate.userId)) return interaction.reply({ content: OWN_CASE, ephemeral: true });
   await interaction.deferUpdate();
   const application = await Application.findOneAndUpdate(
     { _id: applicationId, guildId: interaction.guildId, status: 'hired', trialResult: null },
@@ -602,6 +610,9 @@ async function handleTrialDecision(interaction, action, applicationId) {
   const who = `<@${application.userId}>`;
   return interaction.editReply({ content: application.trialResult === 'passed' ? `✅ ${who} hat die Probezeit bestanden.` : `❌ ${who} hat die Probezeit nicht bestanden.`, embeds: [], components: [] });
 }
+
+/** Über den Server geholt: Bei einem Channel eines anderen Servers wirft discord.js einen Fehler. */
+const fetchReviewChannel = async (client, config) => (await client.guilds.fetch(config.guildId)).channels.fetch(config.reviewChannelId);
 
 async function getForm(application) {
   const config = await ApplicationConfig.findOne({ guildId: application.guildId });
@@ -652,7 +663,7 @@ async function postReviewMessage(client, application) {
   const { config, form } = await getForm(application);
   if (!config?.reviewChannelId) return;
   try {
-    const channel = await client.channels.fetch(config.reviewChannelId);
+    const channel = await fetchReviewChannel(client, config);
     const extra = form?.messages?.reviewChannel?.text;
     const sent = await channel.send({
       ...(extra && { content: extra }),
@@ -681,7 +692,7 @@ async function updateReviewMessage(client, application) {
   if (!config?.reviewChannelId || !application.reviewMessageId) return;
 
   try {
-    const channel = await client.channels.fetch(config.reviewChannelId);
+    const channel = await fetchReviewChannel(client, config);
     const msg = await channel.messages.fetch(application.reviewMessageId);
     await msg.edit({ embeds: [buildReviewEmbed(application)], components: buildReviewComponents(application) });
   } catch (err) {

@@ -13,6 +13,7 @@ const Report = require('../models/Report');
 const { COLORS } = require('./uiTheme');
 const { runInGuild } = require('./guildContext');
 const { every } = require('./scheduler');
+const { isOwnCase, OWN_CASE } = require('./moderation');
 const { logCatch } = require('./errorLogger');
 
 const COOLDOWN_MS = 60_000;
@@ -109,6 +110,7 @@ async function handleReportInteraction(interaction) {
   if (!interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers)) {
     return interaction.reply({ content: '❌ Meldungen bearbeiten dürfen nur Moderatoren.', ephemeral: true });
   }
+  if (isOwnCase(interaction, interaction.user.id) && await Report.exists({ _id: id, targetId: interaction.user.id })) return interaction.reply({ content: OWN_CASE, ephemeral: true });
   const status = ACTIONS[action];
   const report = status && await Report.findOneAndUpdate(
     { _id: id, guildId: interaction.guildId, status: { $nin: CLOSED } },

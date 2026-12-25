@@ -351,6 +351,7 @@ module.exports = {
   'Seite {}/{} gespeichert. Klicke auf "Weiter", um fortzufahren.': 'Page {}/{} saved. Click “Next” to continue.',
   '✅ Deine Bewerbung wurde eingereicht! Du wirst benachrichtigt, sobald sie geprüft wurde.': '✅ Your application was submitted! You will be notified once it has been reviewed.',
   '❌ Du bist nicht berechtigt, Bewerbungen zu bearbeiten.': '❌ You are not allowed to review applications.',
+  '❌ In eigener Sache entscheidet jemand anderes aus dem Team.': '❌ Someone else on the team has to decide on your own case.',
   '⚠️ Diese Bewerbung wurde bereits bearbeitet.': '⚠️ This application has already been reviewed.',
   '⚠️ Keine gültigen Termine erkannt. Format: TT.MM.JJJJ HH:MM (eine Zeile pro Termin).': '⚠️ No valid dates found. Format: DD.MM.YYYY HH:MM (one line per date).',
   '⚠️ Dieser Termin-Vorschlag ist nicht mehr aktiv.': '⚠️ This proposal is no longer active.',

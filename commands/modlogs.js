@@ -5,7 +5,7 @@ const {
   ModalBuilder, LabelBuilder, TextInputBuilder, TextInputStyle, FileUploadBuilder,
 } = require('discord.js');
 const ModerationEvent = require('../models/ModerationEvent');
-const { ACTIONS, MAX_DURATION_MS, caseEmbed, caseLabel, postModLog } = require('../utils/moderation');
+const { ACTIONS, MAX_DURATION_MS, OWN_CASE, caseEmbed, caseLabel, isOwnCase, postModLog } = require('../utils/moderation');
 const { getCommunity } = require('../utils/communityConfig');
 const { parseDuration, formatDuration, UNITS } = require('../utils/duration');
 const { COLORS } = require('../utils/uiTheme');
@@ -110,6 +110,7 @@ module.exports = {
     const event = await ModerationEvent.findOne({ _id: id ?? interaction.values[0], guildId: interaction.guildId });
     if (!event) return interaction.reply({ content: '❌ Diesen Fall gibt es nicht mehr.', ephemeral: true });
     if (action === 'open') return interaction.update(caseMessage(event));
+    if (isOwnCase(interaction, event.targetId)) return interaction.reply({ content: OWN_CASE, ephemeral: true });
     if (!action.endsWith('modal')) return interaction.showModal(buildModal(action, event));
 
     await interaction.deferUpdate();

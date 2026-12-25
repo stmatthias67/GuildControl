@@ -260,6 +260,13 @@ console.log('✅ Sprache, Zeitzonen, Schutz, Lockdown, Zähler, Einladungen und 
   assert.strictEqual(buildNickname('{1}', [{ value: 'x'.repeat(50) }]).length, 32);
 }
 
+// ── In eigener Sache ──
+{
+  const { isOwnCase } = require('../utils/moderation');
+  const click = (id, manages) => ({ user: { id }, memberPermissions: { has: (p) => p === P.ManageGuild && manages } });
+  assert.deepStrictEqual([isOwnCase(click('1', false), '1'), isOwnCase(click('1', true), '1'), isOwnCase(click('2', false), '1')], [true, false, false]);
+}
+
 // ── Öffentliche API und Webhooks ──
 {
   const { isPublicAddress, postJson, publicLookup } = require('../utils/safeRequest');
