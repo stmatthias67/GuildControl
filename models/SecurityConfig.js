@@ -74,6 +74,30 @@ const GuardSchema = new Schema({
   nuke:           { type: String, enum: GUARD_MODES, default: "off" },
   nukeMaxActions: { type: Number, default: 5 },  // so viele Löschungen/Banns/Kicks ...
   nukeInterval:   { type: Number, default: 60 }, // ... in so vielen Sekunden
+  hourMaxActions: { type: Number, default: 0 },  // zweite Grenze je Stunde, 0 = keine
+  permissions:    { type: String, enum: GUARD_MODES, default: "off" }, // gefährliche Rechte zurücknehmen
+  reaction:       { type: String, enum: ["strip", "quarantine", "kick", "ban"], default: "strip" }, // bei Massen-Aktionen
+  restore:        { type: Boolean, default: false }, // gelöschte Channels und Rollen neu anlegen
+  lockdown:       { type: Boolean, default: false }, // bei Massen-Aktionen den Server sperren
+  ownerOnly:      { type: Boolean, default: false }, // Bypass-Rollen gelten hier nicht
+}, { _id: false });
+
+// ── Eingangskontrolle beim Beitritt und Köder-Channel ─────────────────────────
+const gateAction = { type: String, enum: ["off", "log", "timeout", "quarantine", "kick", "ban"], default: "off" };
+const GateSchema = new Schema({
+  enabled:        { type: Boolean, default: false },
+  newAccounts:    gateAction,
+  minAgeDays:     { type: Number, default: 7 },
+  noAvatar:       gateAction,
+  badNames:       gateAction, // Links oder Wörter aus nameWords im Namen
+  nameWords:      { type: [String], default: [] },
+  unverifiedBots: gateAction,
+  timeoutMinutes: { type: Number, default: 60 },
+}, { _id: false });
+
+const HoneypotSchema = new Schema({
+  mode:      { type: String, enum: GUARD_MODES, default: "off" },
+  channelId: { type: String, default: null },
 }, { _id: false });
 
 // ── Verification System ───────────────────────────────────────────────────────
@@ -84,6 +108,8 @@ const VerificationSchema = new Schema({
   verifiedRoleId:  { type: String, default: null },
   unverifiedRoleId:{ type: String, default: null },
   message:         { type: String, default: "Klicke auf den Button um dich zu verifizieren." },
+  kickAfterMinutes:{ type: Number, default: 0 }, // Frist nach dem Beitritt, 0 = keine
+  captchaFail:     { type: String, enum: ["none", "quarantine", "kick", "ban"], default: "none" }, // nach drei falschen Codes
 }, { _id: false });
 
 // ── Anti Raid ─────────────────────────────────────────────────────────────────
@@ -107,6 +133,14 @@ const LockdownSchema = new Schema({
   // Rechte vor dem Lockdown, zum Wiederherstellen: { channelId, roleId, before: { SendMessages: true|false|null } }
   overwrites:       { type: [Schema.Types.Mixed], default: [] },
   pausedInvites:    { type: Boolean, default: false }, // vom Lockdown pausiert, nicht schon vorher
+  until:            { type: Date, default: null },     // endet von selbst
+}, { _id: false });
+
+// Einstellungen dazu, getrennt vom Zustand: Den schreibt nur der Bot
+const LockdownOptionsSchema = new Schema({
+  minutes:         { type: Number, default: 0 },    // danach automatisch aufheben, 0 = nie
+  openCategoryIds: { type: [String], default: [] }, // bleiben offen, z. B. Tickets
+  pingRoleIds:     { type: [String], default: [] },
 }, { _id: false });
 
 // ── Security Rollen ───────────────────────────────────────────────────────────
@@ -117,6 +151,7 @@ const SecurityRolesSchema = new Schema({
   lockdownRoleIds: { type: [String], default: [] },
   // Mute-Rolle (für Bestrafungen)
   muteRoleId:      { type: String, default: null },
+  quarantineRoleId:{ type: String, default: null }, // sieht keinen Channel
 }, { _id: false });
 
 // ── Haupt-Schema ──────────────────────────────────────────────────────────────
@@ -138,6 +173,8 @@ const SecurityConfigSchema = new Schema(
     words:    { type: WordsSchema,    default: () => ({}) },
     phishing: { type: PhishingSchema, default: () => ({}) },
     guard:    { type: GuardSchema,    default: () => ({}) },
+    gate:     { type: GateSchema,     default: () => ({}) },
+    honeypot: { type: HoneypotSchema, default: () => ({}) },
 
     // ── Systeme ───────────────────────────────────────────────────────────────
     verification: { type: VerificationSchema, default: () => ({}) },
@@ -145,6 +182,10 @@ const SecurityConfigSchema = new Schema(
 
     // ── Lockdown Status ───────────────────────────────────────────────────────
     lockdown: { type: LockdownSchema, default: () => ({}) },
+    lockdownOptions: { type: LockdownOptionsSchema, default: () => ({}) },
+
+    // Nur der Besitzer des Servers darf diese Einstellungen ändern (prüft das Web)
+    ownerLock: { type: Boolean, default: false },
 
     // ── Security Rollen ───────────────────────────────────────────────────────
     roles: { type: SecurityRolesSchema, default: () => ({}) },

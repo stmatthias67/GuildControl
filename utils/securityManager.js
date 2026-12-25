@@ -20,6 +20,8 @@ const { ChannelType, EmbedBuilder, GuildFeature, PermissionFlagsBits } = require
 const SecurityConfig = require("../models/SecurityConfig");
 const { logCatch } = require('./errorLogger');
 const { DANGEROUS } = require('./autoRole');
+const { runInGuild } = require('./guildContext');
+const { every } = require('./scheduler');
 // 50013 (Bot fehlen Rechte) tritt im AutoMod bei jeder Nachricht erneut auf → nur einmal je guildId+Stelle pro 10 Min. loggen
 const MISSING_PERMS_INTERVAL_MS = 10 * 60_000;
 const missingPermsLogged = new Map(); // `${guildId}:${context}` → Zeitpunkt des letzten Logs
@@ -158,7 +160,7 @@ async function applyPunishment(member, punishment, reason, cfg) {
  * @param {SecurityConfig} cfg
  * @param {Object} opts { title, description, color, fields }
  */
-async function logSecurityEvent(guild, cfg, { title, description, color = 0xed4245, fields = [] }) {
+async function logSecurityEvent(guild, cfg, { title, description, color = 0xed4245, fields = [], content }) {
   if (!cfg.logChannelId) return;
   const logChannel = guild.channels.cache.get(cfg.logChannelId);
   if (!logChannel) return;
@@ -171,7 +173,7 @@ async function logSecurityEvent(guild, cfg, { title, description, color = 0xed42
 
   if (fields.length) embed.addFields(fields);
 
-  await logChannel.send({ embeds: [embed] }).catch(autoModCatch('securityManager.send', guild.id));
+  await logChannel.send({ content, embeds: [embed] }).catch(autoModCatch('securityManager.send', guild.id));
 }
 
 // ── SPAM CHECK ────────────────────────────────────────────────────────────────
@@ -433,7 +435,7 @@ const TEAM_PERMISSIONS = [...DANGEROUS, PermissionFlagsBits.MuteMembers, Permiss
  * shortcut: Erlaubnisse für einzelne Personen bleiben bestehen, ändern falls ein Server sie für normale Mitglieder nutzt.
  * @returns {{ channelId: string, roleId: string, before: object, during: object }[]}
  */
-function planLockdown(guild) {
+function planLockdown(guild, openCategoryIds = []) {
   const everyone    = guild.roles.everyone;
   const isTeam      = (role) => Boolean(role.tags?.botId) || role.permissions.any(TEAM_PERMISSIONS);
   const memberRoles = guild.roles.cache.filter(role => role.id === everyone.id || !isTeam(role));
@@ -441,7 +443,7 @@ function planLockdown(guild) {
 
   for (const channel of guild.channels.cache.values()) {
     const flags = LOCK_FLAGS[channel.type];
-    if (!flags) continue;
+    if (!flags || openCategoryIds.includes(channel.parentId)) continue;
     const can = (flag) => memberRoles.some(role => channel.permissionsFor(role).has(flag));
     if (!can("ViewChannel") || !can(flags[0])) continue; // für Mitglieder ohnehin zu
 
@@ -476,9 +478,10 @@ async function applyOverwrites(guild, entries, field, context) {
  * @param {Guild} guild
  * @param {string} activatedById  User-ID
  * @param {string} reason
+ * @param {number} [minutes]  endet danach von selbst, ohne Angabe gilt die Einstellung im Dashboard
  * @returns {Promise<{ lockedChannels: number, invitesPaused: boolean }>}
  */
-async function activateLockdown(guild, activatedById, reason = "Kein Grund angegeben") {
+async function activateLockdown(guild, activatedById, reason = "Kein Grund angegeben", minutes = null) {
   const wasPaused = guild.features.includes(GuildFeature.InvitesDisabled);
   // Schon aktiv: nicht noch einmal sperren, sonst geht der gemerkte Zustand der Channels verloren.
   const current = await SecurityConfig.findOne({ guildId: guild.id }).lean();
@@ -487,7 +490,10 @@ async function activateLockdown(guild, activatedById, reason = "Kein Grund angeg
   }
 
   const cfg  = await getConfig(guild.id);
-  const plan = planLockdown(guild);
+  const { openCategoryIds, pingRoleIds } = cfg.lockdownOptions;
+  const plan = planLockdown(guild, openCategoryIds);
+  const limit = minutes ?? cfg.lockdownOptions.minutes;
+  const until = limit > 0 ? new Date(Date.now() + limit * 60_000) : null;
 
   // Erst merken, dann sperren: Nach einem Absturz mittendrin lässt sich alles wieder öffnen.
   await SecurityConfig.updateOne(
@@ -500,6 +506,7 @@ async function activateLockdown(guild, activatedById, reason = "Kein Grund angeg
       "lockdown.lockedChannelIds": [...new Set(plan.map(e => e.channelId))],
       "lockdown.overwrites":       plan.map(({ channelId, roleId, before }) => ({ channelId, roleId, before })),
       "lockdown.pausedInvites":    !wasPaused,
+      "lockdown.until":            until,
     },
     { upsert: true }
   );
@@ -513,6 +520,7 @@ async function activateLockdown(guild, activatedById, reason = "Kein Grund angeg
   const lockedIds = [...new Set(plan.map(e => e.channelId))].filter(id => !open.has(id));
 
   await logSecurityEvent(guild, cfg, {
+    content: pingRoleIds.map(id => `<@&${id}>`).join(" ") || undefined,
     title: "🔒 SERVER LOCKDOWN AKTIVIERT",
     description: `Der Server wurde in den Lockdown-Modus versetzt.\n**${lockedIds.length}** Channels gesperrt.`,
     color: 0xed4245,
@@ -520,6 +528,7 @@ async function activateLockdown(guild, activatedById, reason = "Kein Grund angeg
       { name: "Aktiviert von", value: `<@${activatedById}>`, inline: true },
       { name: "Grund",         value: reason,                inline: true },
       { name: "Einladungen",   value: paused ? "pausiert" : "nicht pausiert", inline: true },
+      { name: "Endet",         value: until ? `<t:${Math.floor(until.getTime() / 1000)}:R>` : "Erst beim Aufheben", inline: true },
       ...(open.size ? [{ name: "Nicht gesperrt", value: [...open].slice(0, 20).map(id => `<#${id}>`).join(" ") }] : []),
     ]
   });
@@ -567,6 +576,7 @@ async function liftLockdown(guild, liftedById) {
       "lockdown.lockedChannelIds": [],
       "lockdown.overwrites":       [],
       "lockdown.pausedInvites":    false,
+      "lockdown.until":            null,
     }
   );
   clearCache(guild.id);
@@ -582,7 +592,18 @@ async function liftLockdown(guild, liftedById) {
   });
 }
 
+/** Hebt Lockdowns auf, deren Zeit um ist. */
+async function endLockdowns(client) {
+  for (const { guildId } of await SecurityConfig.find({ "lockdown.active": true, "lockdown.until": { $ne: null, $lte: new Date() } }, { guildId: 1 }).lean()) {
+    const guild = client.guilds.cache.get(guildId);
+    if (guild) await runInGuild(guildId, () => liftLockdown(guild, client.user.id)).catch(logCatch("securityManager.endLockdown"));
+  }
+}
+
+const initLockdownTimer = (client) => every(60_000, "securityManager.lockdownTimer", () => endLockdowns(client));
+
 module.exports = {
+  initLockdownTimer,
   autoModCatch,
   hasBypass,
   getConfig,

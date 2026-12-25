@@ -179,6 +179,33 @@ assert.strictEqual(nextTicketStep({ createdAt: ago(9 * UNITS.d) }, { alertMinute
 assert.strictEqual(pickAssignee(['a', 'b', 'c'], { a: 2, b: 1, c: 3 }, 0), 'b');
 assert.strictEqual(pickAssignee(['a', 'b'], { a: 2, b: 2 }, 2), null); // alle am Limit
 
+// ── Eingangskontrolle, Rechte-Schutz, Wiederherstellen, Captcha ──
+const { gateHits } = require('../utils/gate');
+const { findEscalation } = require('../utils/guard');
+const { findPaths } = require('../utils/restore');
+const { newCode, drawCode } = require('../utils/captcha');
+const gate = { newAccounts: 'kick', minAgeDays: 7, noAvatar: 'log', badNames: 'ban', nameWords: ['nitro*'], unverifiedBots: 'kick' };
+const DAY = 86_400_000;
+const joiner = (user) => ({ user: { username: 'luna', avatar: 'a', createdTimestamp: 0, ...user } });
+const hit = (user) => gateHits(joiner(user), gate, 10 * DAY).map((h) => h.action);
+assert.deepStrictEqual(hit({}), []);
+assert.deepStrictEqual(hit({ createdTimestamp: 5 * DAY, avatar: null }), ['kick', 'log']);
+assert.deepStrictEqual(hit({ username: 'nitro-geschenk' }), ['ban']);
+assert.deepStrictEqual(hit({ globalName: 'komm auf discord.gg/abc' }), ['ban']);
+assert.deepStrictEqual(hit({ bot: true, avatar: null, flags: { has: () => false } }), ['kick']);
+assert.deepStrictEqual(hit({ bot: true, flags: { has: () => true } }), []);
+
+const { AuditLogEvent: AL, PermissionFlagsBits: PF } = require('discord.js');
+const roleChange = (before, after) => findEscalation({ action: AL.RoleUpdate, targetId: '1', changes: [{ key: 'permissions', old: String(before), new: String(after) }] }, {});
+assert.strictEqual(roleChange(0n, PF.SendMessages), null);
+assert.strictEqual(roleChange(PF.Administrator, PF.Administrator | PF.SendMessages), null); // war schon da
+assert.strictEqual(roleChange(0n, PF.Administrator | PF.SendMessages).added, PF.Administrator);
+
+assert.deepStrictEqual(findPaths({ a: '5', b: [{ c: '5' }, '6'], d: new Date(), e: null }, '5'), ['a', 'b.0.c']);
+const captcha = drawCode(newCode());
+assert.strictEqual(captcha.subarray(1, 4).toString(), 'PNG');
+assert.match(newCode(), /^[2-9]{5}$/);
+
 console.log('✅ Sprache, Zeitzonen, Schutz, Lockdown, Zähler, Einladungen und Wochen-Report, Moderation, Protokoll und Tickets rechnen richtig');
   process.exit(0);
 })().catch((err) => { console.error(err); process.exit(1); });

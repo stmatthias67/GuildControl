@@ -13,7 +13,7 @@
  */
 
 const ticketHandler = require('./ticketHandler');
-const { handleVerifyButton } = require('./verifyHandler');
+const { handleVerifyButton, handleCaptcha } = require('./verifyHandler');
 const applicationHandler = require('./applicationHandler');
 const supportCaseHandler = require('./supportCaseHandler');
 const suggestCommand = require('../commands/suggest');
@@ -93,6 +93,12 @@ const ROUTES = [
     matches: (id) => id === 'securitysetup-verify-button',
     handle: (interaction) => handleVerifyButton(interaction),
     errorLabel: 'Verify-Handler',
+  },
+  {
+    name: 'security-captcha',
+    matches: (id) => id.startsWith('verify_'),
+    handle: (interaction) => handleCaptcha(interaction),
+    errorLabel: 'Captcha',
   },
   {
     name: 'ticket',

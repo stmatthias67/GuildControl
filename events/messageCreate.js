@@ -22,6 +22,7 @@ const {
   checkMentions,
   checkCaps,
 } = require('../utils/securityManager');
+const { checkHoneypot } = require('../utils/gate');
 const { checkContent } = require('../utils/contentFilter');
 const { countMessage } = require('../utils/dailyStats');
 const { handleMessage } = require('../utils/customCommands');
@@ -40,6 +41,7 @@ module.exports = {
 
     // ── AutoMod ──────────────────────────────────────────────────────────────
     try {
+      if (await checkHoneypot(message)) return;
       if (await checkContent(message))  return;
       if (await checkSpam(message))     return;
       if (await checkLinks(message))    return;
