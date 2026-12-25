@@ -4,15 +4,16 @@
  * applicationScheduler.js
  * Periodischer Check (alle 30 Sekunden):
  * - Erstellt zum Terminzeitpunkt den Interview-Voice-Channel.
+ * - Fragt nach Ablauf einer Probezeit nach dem Ergebnis.
  * - Zieht Bewerbungen und Entscheidungen von der Website in Discord nach.
  * Start via initApplicationScheduler(client) einmalig in index.js.
  */
 
 const Application = require('../models/Application');
-const { createInterviewChannel, syncFromWeb } = require('../interactions/applicationHandler');
+const { askTrialResult, createInterviewChannel, syncFromWeb } = require('../interactions/applicationHandler');
 const { runInGuild } = require('./guildContext');
 const { every } = require('./scheduler');
-const { logCriticalError } = require('./errorLogger');
+const { logCatch, logCriticalError } = require('./errorLogger');
 
 const CHECK_INTERVAL_MS = 30 * 1000;
 const LATE_MS = 15 * 60 * 1000; // so spät wird ein Termin nach einem Ausfall noch nachgeholt
@@ -35,6 +36,13 @@ async function checkDueInterviews(client) {
   }
 }
 
+async function checkTrials(client) {
+  for (const application of await Application.find({ status: 'hired', trialAsked: false, trialResult: null, trialEndsAt: { $ne: null, $lte: new Date() } }).limit(50)) {
+    if (!client.guilds.cache.has(application.guildId)) continue;
+    await runInGuild(application.guildId, () => askTrialResult(client, application)).catch(logCatch('applicationScheduler.trial'));
+  }
+}
+
 async function syncWebApplications(client) {
   for (const application of await Application.find({ syncPending: true }).limit(50)) {
     try {
@@ -52,6 +60,7 @@ async function syncWebApplications(client) {
 function initApplicationScheduler(client) {
   every(CHECK_INTERVAL_MS, 'applicationScheduler', async () => {
     await checkDueInterviews(client);
+    await checkTrials(client);
     await syncWebApplications(client);
   });
 }

@@ -15,6 +15,7 @@ const {
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
+  LabelBuilder,
 } = require('discord.js');
 
 const { COLORS: COLOR } = require('./uiTheme');
@@ -80,27 +81,43 @@ function buildApplyButtonComponents(form) {
   ];
 }
 
-function buildApplicationModal(form, page, applicationDraftId) {
+/** Text in der Sprache des Bewerbers: Englisch nur, wenn es eine Übersetzung gibt. */
+const localized = (item, key, locale = 'de') => (!locale.startsWith('de') && item[`${key}En`]) || item[key];
+
+function buildApplicationModal(form, page, applicationDraftId, locale) {
   const pageQuestions = form.questions.filter(q => q.page === page).slice(0, MAX_QUESTIONS_PER_PAGE);
 
-  const modal = new ModalBuilder()
+  return new ModalBuilder()
     .setCustomId(`application-modal-apply-${form.formId}-${page}-${applicationDraftId}`)
-    .setTitle(`${form.label} (Seite ${page})`);
+    .setTitle(`${localized(form, 'label', locale).slice(0, 34)} (${page}/${getTotalPages(form)})`)
+    .addLabelComponents(pageQuestions.map((q) => {
+      const label = new LabelBuilder().setLabel(localized(q, 'label', locale).slice(0, 45));
+      const required = q.required !== false;
+      if (isSelect(q)) {
+        return label.setStringSelectMenuComponent(new StringSelectMenuBuilder().setCustomId(q.id).setRequired(required)
+          .addOptions(choicesOf(q).map((o) => ({ label: o, value: o }))));
+      }
+      return label.setTextInputComponent(new TextInputBuilder()
+        .setCustomId(q.id)
+        .setStyle(q.style === 'paragraph' ? TextInputStyle.Paragraph : TextInputStyle.Short)
+        .setMaxLength(q.maxLength || 200)
+        .setRequired(required));
+    }));
+}
 
-  for (const q of pageQuestions) {
-    modal.addComponents(
-      new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
-          .setCustomId(q.id)
-          .setLabel(q.label.slice(0, 45))
-          .setStyle(q.style === 'paragraph' ? TextInputStyle.Paragraph : TextInputStyle.Short)
-          .setMaxLength(q.maxLength || 200)
-          .setRequired(q.required !== false)
-      )
-    );
+const isSelect = (q) => q.style === 'select' && q.options.length > 0;
+const choicesOf = (q) => [...new Set(q.options.map((o) => o.slice(0, 100)))].slice(0, 25);
+
+/** Passt die Antwort zur Art der Frage? Gleiche Regeln wie lib/application-answers.ts im Web. */
+function isValidAnswer(q, value) {
+  if (!value) return q.required === false;
+  switch (q.style) {
+    case 'number': return /^-?\d+([.,]\d+)?$/.test(value);
+    case 'email': return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+    case 'url': return /^https?:\/\/[^\s/]+\.[^\s]+$/i.test(value);
+    case 'select': return !q.options.length || choicesOf(q).includes(value);
+    default: return true;
   }
-
-  return modal;
 }
 
 function getTotalPages(form) {
@@ -153,6 +170,13 @@ function buildReviewEmbed(application) {
     )
     .setFooter({ text: `Bewerbungs-ID: ${application._id}` })
     .setTimestamp(application.createdAt);
+
+  if (application.tags.length) embed.addFields({ name: 'Schlagworte', value: application.tags.join(', ').slice(0, 1024) });
+  if (application.trialEndsAt) {
+    const end = `<t:${Math.floor(new Date(application.trialEndsAt).getTime() / 1000)}:D>`;
+    const results = { passed: '🟢 Bestanden', failed: '🔴 Nicht bestanden' };
+    embed.addFields({ name: 'Probezeit', value: results[application.trialResult] ?? `Läuft bis ${end}` });
+  }
 
   if (application.chosenSlot?.datetime) {
     embed.addFields({
@@ -264,7 +288,25 @@ function buildInterviewDecisionComponents(application) {
   ];
 }
 
+function buildTrialMessage(application) {
+  const button = (action, label, style) => new ButtonBuilder().setCustomId(`application-${action}-${application._id}`).setLabel(label).setStyle(style);
+  return {
+    embeds: [new EmbedBuilder()
+      .setColor(COLOR.warning)
+      .setTitle('⏳ Probezeit vorbei')
+      .setDescription(`Hat <@${application.userId}> die Probezeit für **${application.formLabel}** bestanden?`)],
+    components: [new ActionRowBuilder().addComponents(
+      button('trialpass', 'Bestanden', ButtonStyle.Success),
+      button('trialfail', 'Nicht bestanden', ButtonStyle.Danger),
+    )],
+  };
+}
+
 module.exports = {
+  buildTrialMessage,
+  isSelect,
+  isValidAnswer,
+  localized,
   renderTemplatedMessage,
 
   buildProposeSlotsModal,

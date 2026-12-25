@@ -61,6 +61,24 @@ const CommunityConfigSchema = new Schema({
     absentRoleId: { type: String, default: null }, // Rolle während der Abwesenheit
     maxDays: { type: Number, default: 0 }, // 0 = keine Grenze
   },
+  team: {
+    channelId: { type: String, default: null }, // Beiträge und Beförderungen
+    leadChannelId: { type: String, default: null }, // Team-Verwarnungen, sieht nur die Leitung
+    ranks: { type: [{ _id: false, roleId: String }], default: [] }, // Karriere-Stufen, die höchste zuerst
+    warnDays: { type: Number, default: 0 }, // 0 = läuft nie ab
+    maxWarnings: { type: Number, default: 0 }, // 0 = keine Grenze
+    goals: {
+      type: [{ _id: false, id: String, metric: String, target: Number, period: { type: String, enum: ['week', 'month'], default: 'week' }, perMember: { type: Boolean, default: false } }],
+      default: [],
+    },
+  },
+  calendar: {
+    enabled: { type: Boolean, default: false }, // der Bot kündigt an und erinnert
+    channelId: { type: String, default: null },
+    noticeHours: { type: Number, default: 24 },
+    remindMinutes: { type: Number, default: 15 },
+    calendars: { type: [{ _id: false, id: String, name: String, color: { type: String, default: '#5865f2' }, channelId: { type: String, default: null } }], default: [] },
+  },
   serverLog: {
     enabled: { type: Boolean, default: false },
     mode: { type: String, enum: ['channel', 'forum'], default: 'channel' },

@@ -55,12 +55,21 @@ const ApplicationSchema = new Schema({
   decidedAt:   { type: Date, default: null },  // Accept/Deny Zeitpunkt
   interviewAt: { type: Date, default: null },  // = chosenSlot.datetime, redundant für schnelle Scheduler-Queries
 
+  tags: { type: [String], default: [] },
+
+  // Probezeit nach der Annahme
+  trialEndsAt:  { type: Date, default: null },
+  trialAsked:   { type: Boolean, default: false }, // der Bot hat im Review-Channel nach dem Ergebnis gefragt
+  trialResult:  { type: String, enum: [null, 'passed', 'failed'], default: null },
+  trialApplied: { type: Boolean, default: false }, // Rollen sind umgestellt
+
   syncPending: { type: Boolean, default: false }, // im Web angelegt oder entschieden, der Bot zieht Discord nach
 
 }, { timestamps: true });
 
 // Häufige Scheduler-Query: alle "scheduled" Termine, die bald starten
 ApplicationSchema.index({ status: 1, interviewAt: 1 });
+ApplicationSchema.index({ trialEndsAt: 1 }, { partialFilterExpression: { trialEndsAt: { $type: 'date' }, trialAsked: false } });
 ApplicationSchema.index({ syncPending: 1 }, { partialFilterExpression: { syncPending: true } });
 
 const Application =

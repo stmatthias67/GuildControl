@@ -21,11 +21,17 @@ const BlockedApplicant = require('../models/BlockedApplicant');
 const GuildConfig = require('../models/GuildConfig');
 const { getTimeZone, enterGuild } = require('../utils/guildContext');
 const { zonedToDate } = require('../utils/zonedTime');
+const { UNITS } = require('../utils/duration');
+const { ignoreCode } = require('../utils/moderation');
 const { logCriticalError } = require('../utils/errorLogger');
 
 const {
   buildApplicationModal,
   getTotalPages,
+  isSelect,
+  isValidAnswer,
+  localized,
+  buildTrialMessage,
   buildReviewEmbed,
   buildReviewComponents,
   buildSlotChoiceEmbed,
@@ -82,6 +88,10 @@ async function handleApplyButton(interaction, formId) {
     });
   }
 
+  if (form.internalRoleIds.length && !form.internalRoleIds.some((id) => interaction.member.roles.cache.has(id))) {
+    return interaction.reply({ content: '🔒 Diese Stelle ist nur intern ausgeschrieben.', ephemeral: true });
+  }
+
   // Entweder Website oder Discord: Der Button führt dann nur zur Bewerbungsseite
   if (config.webEnabled) {
     return interaction.reply({
@@ -115,7 +125,7 @@ async function handleApplyButton(interaction, formId) {
   const draftId = makeDraftId();
   draftAnswers.set(draftId, { formId, userId: interaction.user.id, guildId: interaction.guildId, answers: [] });
 
-  const modal = buildApplicationModal(form, 1, draftId);
+  const modal = buildApplicationModal(form, 1, draftId, interaction.locale);
   await interaction.showModal(modal);
 }
 
@@ -146,10 +156,20 @@ async function handleApplicationModalSubmit(interaction) {
   }
 
   const pageQuestions = form.questions.filter(q => q.page === page);
-  for (const q of pageQuestions) {
-    const value = interaction.fields.getTextInputValue(q.id) || '–'; // leer lehnt das Schema ab
-    draft.answers.push({ questionId: q.id, label: q.label, value });
+  const values = pageQuestions.map((q) => ({
+    q, value: (isSelect(q) ? interaction.fields.getStringSelectValues(q.id)[0] : interaction.fields.getTextInputValue(q.id))?.trim() ?? '',
+  }));
+  const wrong = values.find(({ q, value }) => !isValidAnswer(q, value));
+  if (wrong) {
+    return interaction.editReply({
+      content: `❌ Diese Antwort passt nicht: **${localized(wrong.q, 'label', interaction.locale)}**`,
+      components: [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`application-nextpage-${formId}-${page}-${draftId}`).setLabel('Noch einmal ausfüllen').setStyle(ButtonStyle.Primary)
+      )],
+    });
   }
+  draft.answers = draft.answers.filter((a) => !pageQuestions.some((q) => q.id === a.questionId));
+  draft.answers.push(...values.map(({ q, value }) => ({ questionId: q.id, label: q.label, value: value || '–' }))); // leer lehnt das Schema ab
 
   const totalPages = getTotalPages(form);
 
@@ -202,7 +222,7 @@ async function handleNextPageButton(interaction) {
   const form = config?.forms.find(f => f.formId === formId);
   if (!form) return;
 
-  const modal = buildApplicationModal(form, page, draftId);
+  const modal = buildApplicationModal(form, page, draftId, interaction.locale);
   await interaction.showModal(modal);
 }
 
@@ -481,6 +501,7 @@ async function handleFinalDecision(interaction, action, applicationId) {
 
   if (action === 'hire') {
     application.status = 'hired';
+    if (form?.trialDays > 0) application.trialEndsAt = new Date(Date.now() + form.trialDays * UNITS.d);
     await application.save();
 
     // Beliebige Rolle aus dem Formular, sonst die Test-Rolle des Teams
@@ -530,6 +551,56 @@ async function notifyApplicant(client, application, fallbackText, form = null, s
   } catch (err) {
     console.error('[applicationHandler] Konnte Bewerber nicht benachrichtigen:', err);
   }
+}
+
+// ---------------------------------------------------------------------------
+// 10. Probezeit
+// ---------------------------------------------------------------------------
+
+/** Fragt nach Ablauf der Probezeit im Review-Channel nach dem Ergebnis. */
+async function askTrialResult(client, application) {
+  // Erst abhaken: Fehlt der Channel, fragt der Bot nicht alle 30 Sekunden erneut. Entscheiden geht auch im Dashboard.
+  await Application.updateOne({ _id: application._id }, { $set: { trialAsked: true } });
+  const { config } = await getForm(application);
+  const channel = config?.reviewChannelId && await client.channels.fetch(config.reviewChannelId);
+  await channel?.send(buildTrialMessage(application));
+}
+
+/** Stellt die Rollen nach dem Ergebnis der Probezeit um. */
+async function applyTrialResult(client, application) {
+  const { form } = await getForm(application);
+  const passed = application.trialResult === 'passed';
+  const firstRole = form?.targetRoleId || await resolveRoleId(application.guildId, form?.targetTestRoleKey);
+  const guild = await client.guilds.fetch(application.guildId);
+  const member = await guild.members.fetch(application.userId).catch(ignoreCode(10007));
+  if (member) {
+    if (passed && form?.trialPassedRoleId) await member.roles.add(form.trialPassedRoleId, 'Probezeit bestanden');
+    if (firstRole && (!passed || form?.trialPassedRoleId)) await member.roles.remove(firstRole, 'Probezeit beendet');
+  }
+  application.trialApplied = true;
+  application.trialAsked = true;
+  await application.save();
+  await notifyApplicant(client, application, passed
+    ? `🎉 Du hast die Probezeit für **${application.formLabel}** bestanden!`
+    : `Deine Probezeit für **${application.formLabel}** ist beendet. Wir machen leider nicht zusammen weiter.`);
+}
+
+async function handleTrialDecision(interaction, action, applicationId) {
+  const config = await ApplicationConfig.findOne({ guildId: interaction.guildId });
+  if (!config || !(await hasReviewerRole(interaction, config))) {
+    return interaction.reply({ content: '❌ Du bist nicht berechtigt.', ephemeral: true });
+  }
+  await interaction.deferUpdate();
+  const application = await Application.findOneAndUpdate(
+    { _id: applicationId, guildId: interaction.guildId, status: 'hired', trialResult: null },
+    { $set: { trialResult: action === 'trialpass' ? 'passed' : 'failed' } },
+    { returnDocument: 'after' }
+  );
+  if (!application) return interaction.editReply({ content: '⚠️ Darüber wurde schon entschieden.', embeds: [], components: [] });
+  await applyTrialResult(interaction.client, application);
+  await updateReviewMessage(interaction.client, application);
+  const who = `<@${application.userId}>`;
+  return interaction.editReply({ content: application.trialResult === 'passed' ? `✅ ${who} hat die Probezeit bestanden.` : `❌ ${who} hat die Probezeit nicht bestanden.`, embeds: [], components: [] });
 }
 
 async function getForm(application) {
@@ -599,6 +670,7 @@ async function postReviewMessage(client, application) {
 async function syncFromWeb(client, application) {
   if (application.reviewMessageId) await updateReviewMessage(client, application);
   else await postReviewMessage(client, application);
+  if (application.status === 'hired' && application.trialResult && !application.trialApplied) await applyTrialResult(client, application);
   if (application.status === 'denied') await notifyDenied(client, application);
   if (application.status === 'scheduling') await offerSlots(client, application);
   if (application.status === 'scheduled') await confirmWebAppointment(client, application);
@@ -628,6 +700,8 @@ async function cleanupInterviewChannel(client, application) {
 }
 
 module.exports = {
+  askTrialResult,
+  handleTrialDecision,
   syncFromWeb,
   parseGermanDateTime,
   handleApplyButton,

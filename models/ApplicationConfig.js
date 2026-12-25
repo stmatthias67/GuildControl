@@ -17,7 +17,9 @@ const MessageTemplateSchema = new Schema({
 const QuestionSchema = new Schema({
   id:        { type: String, required: true },   // z.B. "q1", "q2" – stabil, wird in Modal-CustomId genutzt
   label:     { type: String, required: true },    // Frage-Text (Modal-Feldlabel)
-  style:     { type: String, enum: ['short', 'paragraph'], default: 'short' },
+  labelEn:   { type: String, default: '' },        // für Bewerber, die Discord oder die Seite auf Englisch nutzen
+  style:     { type: String, enum: ['short', 'paragraph', 'select', 'number', 'email', 'url'], default: 'short' },
+  options:   { type: [String], default: [] },      // Antworten bei 'select'
   required:  { type: Boolean, default: true },
   maxLength: { type: Number, default: 200, min: 1, max: 4000 },
   page:      { type: Number, required: true },     // welches Modal (1, 2, 3, ...) – max 5 Fragen pro Seite
@@ -27,7 +29,16 @@ const FormSchema = new Schema({
   formId:      { type: String, required: true },  // z.B. "supporter-bewerbung"
   label:       { type: String, required: true },  // Anzeigename
   description: { type: String, default: '' },
+  labelEn:       { type: String, default: '' },
+  descriptionEn: { type: String, default: '' },
   emoji:       { type: String, default: '📋' },
+
+  // Interne Ausschreibung: nur diese Rollen sehen sie und dürfen sich bewerben, leer = alle
+  internalRoleIds: { type: [String], default: [] },
+
+  // Probezeit nach der Annahme, 0 = keine. Danach fragt der Bot im Review-Channel nach dem Ergebnis.
+  trialDays: { type: Number, default: 0, min: 0, max: 365 },
+  trialPassedRoleId: { type: String, default: null }, // ersetzt nach bestandener Probezeit die Rolle von der Annahme
 
   // Wo der "Bewerben"-Button gepostet wird
   buttonChannelId: { type: String, default: null },
@@ -69,6 +80,8 @@ const ApplicationConfigSchema = new Schema({
 
   // Sperrfenster vor Termin-Start, in dem nicht mehr abgesagt werden kann (Minuten)
   cancelLockMinutes: { type: Number, default: 25, min: 0 },
+
+  tags: { type: [String], default: [] }, // Schlagworte zum Sortieren der Bewerbungen
 
   forms: { type: [FormSchema], default: [] },
 

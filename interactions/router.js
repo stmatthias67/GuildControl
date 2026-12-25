@@ -21,6 +21,7 @@ const embedCommand = require('../commands/embed');
 const casinoCommand = require('../commands/casino');
 const { handleDutyInteraction } = require('../utils/duty');
 const { handleReportInteraction } = require('../utils/reports');
+const { handleEventButton } = require('../utils/calendar');
 const { handleRequestInteraction } = require('../utils/teamRequests');
 const modlogsCommand = require('../commands/modlogs');
 
@@ -76,6 +77,9 @@ async function handleApplicationLiveInteraction(interaction) {
 
   const hireMatch = id.match(/^application-hire-(.+)$/);
   if (hireMatch) return applicationHandler.handleFinalDecision(interaction, 'hire', hireMatch[1]);
+
+  const trialMatch = id.match(/^application-(trialpass|trialfail)-(.+)$/);
+  if (trialMatch) return applicationHandler.handleTrialDecision(interaction, trialMatch[1], trialMatch[2]);
 
   const rejectMatch = id.match(/^application-reject-(.+)$/);
   if (rejectMatch) return applicationHandler.handleFinalDecision(interaction, 'reject', rejectMatch[1]);
@@ -147,6 +151,12 @@ const ROUTES = [
     matches: (id) => id.startsWith('report_'),
     handle: (interaction) => handleReportInteraction(interaction),
     errorLabel: 'Meldungs-System',
+  },
+  {
+    name: 'calendar',
+    matches: (id) => id.startsWith('event_'),
+    handle: (interaction) => handleEventButton(interaction),
+    errorLabel: 'Kalender',
   },
   {
     name: 'team-request',

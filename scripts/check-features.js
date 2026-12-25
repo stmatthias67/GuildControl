@@ -206,6 +206,27 @@ const captcha = drawCode(newCode());
 assert.strictEqual(captcha.subarray(1, 4).toString(), 'PNG');
 assert.match(newCode(), /^[2-9]{5}$/);
 
+// ── Bewerbungen: Feldtypen und Sprache ──
+const { isValidAnswer, localized } = require('../utils/applicationBuilder');
+const valid = (style, value, extra = {}) => isValidAnswer({ style, options: [], ...extra }, value);
+assert.deepStrictEqual(['12', '-3,5', 'zwölf'].map((v) => valid('number', v)), [true, true, false]);
+assert.deepStrictEqual(['a@b.de', 'a b@c.de', 'ab.de'].map((v) => valid('email', v)), [true, false, false]);
+assert.deepStrictEqual(['https://a.de/x', 'javascript:alert(1)', 'a.de'].map((v) => valid('url', v)), [true, false, false]);
+assert.deepStrictEqual(['Ja', 'Vielleicht'].map((v) => valid('select', v, { options: ['Ja', 'Nein'] })), [true, false]);
+assert.deepStrictEqual([valid('short', ''), valid('short', '', { required: false })], [false, true]);
+assert.deepStrictEqual(['de', 'en-US', 'fr'].map((l) => localized({ label: 'Alter', labelEn: 'Age' }, 'label', l)), ['Alter', 'Age', 'Age']);
+assert.strictEqual(localized({ label: 'Alter', labelEn: '' }, 'label', 'en-US'), 'Alter');
+
+// ── Team und Kalender ──
+const { describeRank } = require('../utils/team');
+const { dueStep } = require('../utils/calendar');
+const ranks = [{ roleId: 'chef' }, { roleId: 'helfer' }];
+assert.match(describeRank({ fromRoleId: 'helfer', toRoleId: 'chef' }, ranks).title, /Beförderung/);
+assert.match(describeRank({ fromRoleId: 'chef', toRoleId: 'helfer' }, ranks).title, /Neue Stufe/);
+const eventIn = (minutes, extra = {}) => ({ startsAt: new Date(minutes * 60_000), announcedAt: null, remindedAt: null, cancelled: false, ...extra });
+const step = (event) => dueStep(event, { noticeHours: 24, remindMinutes: 15 }, 0);
+assert.deepStrictEqual([eventIn(2000), eventIn(600), eventIn(600, { announcedAt: new Date() }), eventIn(10), eventIn(-5), eventIn(10, { cancelled: true })].map(step), [null, 'announce', null, 'remind', null, null]);
+
 console.log('✅ Sprache, Zeitzonen, Schutz, Lockdown, Zähler, Einladungen und Wochen-Report, Moderation, Protokoll und Tickets rechnen richtig');
   process.exit(0);
 })().catch((err) => { console.error(err); process.exit(1); });

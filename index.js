@@ -44,6 +44,8 @@ const { initInvites } = require('./utils/invites');
 const { initReportSync } = require('./utils/reports');
 const { initModeration } = require('./utils/moderation');
 const { initTeamRequests } = require('./utils/teamRequests');
+const { initTeam } = require('./utils/team');
+const { initCalendar } = require('./utils/calendar');
 const { initServerLog } = require('./utils/serverLog');
 const { initTickets } = require('./utils/ticketManager');
 const { patchRest, runInGuild, guildIdOf } = require('./utils/guildContext');
@@ -174,6 +176,8 @@ client.once("ready", async () => {
   initDuty(client);
   initGate(client);
   initLockdownTimer(client);
+  initTeam(client);
+  initCalendar(client);
   initServerLog(client);
   initTickets(client).catch((err) => logCriticalError('tickets.init', err));
   initHeartbeat(client).catch((err) => logCriticalError('heartbeat.init', err));
