@@ -1,25 +1,8 @@
 'use strict';
 
-// Giveaways, Umfragen, Vorschläge. Schema identisch in WEB lib/models/EngagementConfig.ts.
-// Web schreibt die Einstellungen, der Bot activeGiveaways und activePolls.
+// Umfragen, Vorschläge und Einstellungen der Giveaways. Schema identisch in WEB lib/models/EngagementConfig.ts.
+// Web schreibt die Einstellungen, der Bot activePolls.
 const { Schema, model } = require('mongoose');
-
-const GiveawaySchema = new Schema({
-  id: { type: String, required: true },
-  title: { type: String, required: true },
-  description: { type: String, default: '' },
-  prize: { type: String, required: true },
-  channelId: { type: String, required: true },
-  messageId: { type: String },
-  winnerCount: { type: Number, default: 1 },
-  requiredLevel: { type: Number, default: 0 },
-  requiredRoleIds: [{ type: String }],
-  startAt: { type: Date },
-  endAt: { type: Date, required: true },
-  ended: { type: Boolean, default: false },
-  winnerIds: [{ type: String }],
-  hostedBy: { type: String },
-}, { _id: false });
 
 const PollSchema = new Schema({
   id: { type: String, required: true },
@@ -55,7 +38,6 @@ const SuggestionSchema = new Schema({
 
 const EngagementConfigSchema = new Schema({
   guildId: { type: String, required: true, unique: true },
-  enabled: { type: Boolean, default: false },
   giveaways: {
     enabled: { type: Boolean, default: true },
     managerRoleIds: [{ type: String }],
@@ -72,7 +54,6 @@ const EngagementConfigSchema = new Schema({
     deniedChannelId: { type: String },
     implementedChannelId: { type: String },
   },
-  activeGiveaways: [GiveawaySchema],
   activePolls: [PollSchema],
   suggestions: [SuggestionSchema],
   setupDone: { type: Boolean, default: false },

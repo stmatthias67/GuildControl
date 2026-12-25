@@ -32,6 +32,7 @@ const { initLockdownTimer } = require('./utils/securityManager');
 const { initStatsUpdater } = require('./utils/statsUpdater');
 const { startWebhookServer } = require('./utils/webhookServer');
 const { initEngagementScheduler } = require('./utils/engagement');
+const { initGiveaways } = require('./utils/giveaways');
 const { handleSlash, syncAllGuildCommands } = require('./utils/customCommands');
 const { cleanupTempChannels } = require('./utils/tempVoice');
 const { initPendingRoles } = require('./utils/welcome');
@@ -165,6 +166,7 @@ client.once("ready", async () => {
   initStatsUpdater(client);
   startWebhookServer(client);
   initEngagementScheduler(client);
+  initGiveaways(client);
   initPendingRoles(client);
   initRetention();
   initScamList();

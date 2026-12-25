@@ -86,7 +86,7 @@ function buildButtons(suggestionId, status = 'offen') {
 async function announceDecision(interaction, embed, status) {
   const cfg = await getEngagement(interaction.guild.id);
   const field = { angenommen: 'approvedChannelId', abgelehnt: 'deniedChannelId', umgesetzt: 'implementedChannelId' }[status];
-  const channelId = cfg?.enabled && cfg.suggestionsConfig?.enabled && cfg.suggestionsConfig[field];
+  const channelId = cfg?.suggestionsConfig?.[field];
   if (!channelId || channelId === interaction.channelId) return;
   const channel = interaction.guild.channels.cache.get(channelId);
   await channel?.send({ embeds: [embed] }).catch(logCatch('suggest.announce'));
@@ -118,13 +118,11 @@ module.exports = {
       const author  = interaction.member;
 
       const cfg = await getEngagement(interaction.guild.id);
-      if (cfg?.enabled && !cfg.suggestionsConfig?.enabled) {
+      if (cfg?.suggestionsConfig?.enabled === false) {
         return interaction.editReply({ content: '❌ Vorschläge sind auf diesem Server deaktiviert.' });
       }
       const chosen = interaction.options.getChannel('kanal');
-      const configured = !chosen && cfg?.enabled
-        ? interaction.guild.channels.cache.get(cfg.suggestionsConfig.channelId)
-        : null;
+      const configured = chosen ? null : interaction.guild.channels.cache.get(cfg?.suggestionsConfig?.channelId);
       const targetChannel = chosen ?? configured ?? interaction.channel;
 
       if (!targetChannel.isTextBased?.()) {

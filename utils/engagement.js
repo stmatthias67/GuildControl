@@ -2,19 +2,16 @@
 
 /**
  * engagement.js
- * Laufende Umfragen und Giveaways. Sie liegen in EngagementConfig, damit sie einen Neustart überleben;
- * abgegebene Stimmen und Teilnahmen sind die Reaktionen an der Discord-Nachricht.
+ * Laufende Umfragen. Sie liegen in EngagementConfig, damit sie einen Neustart überleben;
+ * abgegebene Stimmen sind die Reaktionen an der Discord-Nachricht. Giveaways stehen in giveaways.js.
  */
 
-const { randomInt } = require('crypto');
 const { EmbedBuilder, PermissionFlagsBits } = require('discord.js');
 const EngagementConfig = require('../models/EngagementConfig');
-const User = require('../models/User');
 const { COLORS } = require('./uiTheme');
 const { every } = require('./scheduler');
-const { logCatch, logCriticalError } = require('./errorLogger');
+const { logCriticalError } = require('./errorLogger');
 
-const GIVEAWAY_EMOJI = '🎉';
 const TICK_MS = 30 * 1000;
 const KEEP_ENDED_MS = 30 * 24 * 60 * 60 * 1000;
 // Kanal/Nachricht weg oder Zugriff entzogen: Ein weiterer Versuch bringt nichts.
@@ -30,10 +27,6 @@ function isManager(member, roleIds = []) {
 
 async function savePoll(guildId, poll) {
   await EngagementConfig.updateOne({ guildId }, { $push: { activePolls: poll } }, { upsert: true });
-}
-
-async function saveGiveaway(guildId, giveaway) {
-  await EngagementConfig.updateOne({ guildId }, { $push: { activeGiveaways: giveaway } }, { upsert: true });
 }
 
 // ── Umfragen ─────────────────────────────────────────────────────────────────
@@ -84,93 +77,22 @@ async function endPoll(client, guildId, poll) {
   );
 }
 
-// ── Giveaways ────────────────────────────────────────────────────────────────
-
-/** Zieht zufällig bis zu `count` Einträge, für die `isEligible` true liefert. */
-async function drawWinners(userIds, count, isEligible) {
-  const pool = [...userIds];
-  const winners = [];
-  while (pool.length && winners.length < count) {
-    const [id] = pool.splice(randomInt(pool.length), 1);
-    if (await isEligible(id)) winners.push(id);
-  }
-  return winners;
-}
-
-async function fetchEntrants(message) {
-  const reaction = message.reactions.cache.get(GIVEAWAY_EMOJI);
-  const ids = [];
-  let after;
-  while (reaction) {
-    const page = await reaction.users.fetch({ limit: 100, after });
-    ids.push(...page.filter((u) => !u.bot).keys());
-    if (page.size < 100) break;
-    after = page.lastKey();
-  }
-  return ids;
-}
-
-/** @returns {Promise<string[]|null>} Gewinner-IDs oder null, wenn schon beendet */
-async function endGiveaway(client, guildId, giveaway) {
-  let message = null;
-  let winners = [];
-  try {
-    message = await fetchMessage(client, giveaway);
-    const { guild } = message;
-    winners = await drawWinners(await fetchEntrants(message), giveaway.winnerCount, async (userId) => {
-      const member = await guild.members.fetch(userId).catch(logCatch('engagement.fetchMember'));
-      if (!member) return false;
-      if (giveaway.requiredRoleIds?.length && !giveaway.requiredRoleIds.some((id) => member.roles.cache.has(id))) return false;
-      if (!giveaway.requiredLevel) return true;
-      const user = await User.findOne({ guildId, userId }).lean();
-      return (user?.level ?? 0) >= giveaway.requiredLevel;
-    });
-  } catch (err) {
-    if (!GONE_CODES.has(err.code)) throw err;
-    console.warn(`[engagement] Giveaway ${giveaway.id} nicht mehr erreichbar (${err.code})`);
-  }
-
-  // Erst speichern, dann verkünden: So wird nie zweimal gezogen (Timer und /giveaway beenden gleichzeitig).
-  const claimed = await EngagementConfig.updateOne(
-    { guildId, activeGiveaways: { $elemMatch: { id: giveaway.id, ended: false } } },
-    { $set: { 'activeGiveaways.$.ended': true, 'activeGiveaways.$.winnerIds': winners } },
-  );
-  if (!claimed.modifiedCount) return null;
-  if (!message) return winners;
-
-  const mentions = winners.map((id) => `<@${id}>`).join(', ');
-  const embed = EmbedBuilder.from(message.embeds[0])
-    .setColor(COLORS.neutral)
-    .setTitle(`🎉 Beendet: ${giveaway.prize}`.slice(0, 256))
-    .addFields({ name: 'Gewinner', value: (mentions || 'Niemand hat die Bedingungen erfüllt.').slice(0, 1024) });
-  await message.edit({ embeds: [embed] }).catch(logCatch('engagement.giveawayEdit'));
-  await message.reply({
-    content: (winners.length ? `🎉 Glückwunsch ${mentions}! Ihr habt **${giveaway.prize}** gewonnen.` : `😔 Kein Gewinner für **${giveaway.prize}**.`).slice(0, 2000),
-    allowedMentions: { users: winners, repliedUser: false },
-  }).catch(logCatch('engagement.giveawayReply'));
-  return winners;
-}
-
 // ── Scheduler ────────────────────────────────────────────────────────────────
 
 const isDue = (entry, now) => !entry.ended && entry.endAt && entry.endAt <= now;
 
 async function runTick(client, now = new Date()) {
   const due = { $elemMatch: { ended: false, endAt: { $lte: now } } };
-  const configs = await EngagementConfig.find({ $or: [{ activePolls: due }, { activeGiveaways: due }] }).lean();
+  const configs = await EngagementConfig.find({ activePolls: due }).lean();
 
   for (const cfg of configs) {
     if (!client.guilds.cache.has(cfg.guildId)) continue; // Bot entfernt oder Server gerade nicht erreichbar
-    const jobs = [
-      ...cfg.activePolls.filter((p) => isDue(p, now)).map((p) => [endPoll, p]),
-      ...cfg.activeGiveaways.filter((g) => isDue(g, now)).map((g) => [endGiveaway, g]),
-    ];
-    for (const [end, entry] of jobs) {
-      await end(client, cfg.guildId, entry)
-        .catch((err) => logCriticalError('engagement.end', err, { guildId: cfg.guildId, id: entry.id }));
+    for (const poll of cfg.activePolls.filter((p) => isDue(p, now))) {
+      await endPoll(client, cfg.guildId, poll)
+        .catch((err) => logCriticalError('engagement.end', err, { guildId: cfg.guildId, id: poll.id }));
     }
     const old = { ended: true, endAt: { $lt: new Date(now - KEEP_ENDED_MS) } };
-    await EngagementConfig.updateOne({ guildId: cfg.guildId }, { $pull: { activePolls: old, activeGiveaways: old } });
+    await EngagementConfig.updateOne({ guildId: cfg.guildId }, { $pull: { activePolls: old } });
   }
 }
 
@@ -178,6 +100,5 @@ async function runTick(client, now = new Date()) {
 const initEngagementScheduler = (client) => every(TICK_MS, 'engagement.tick', () => runTick(client));
 
 module.exports = {
-  GIVEAWAY_EMOJI, getEngagement, isManager, savePoll, saveGiveaway,
-  buildPollResult, drawWinners, endGiveaway, runTick, initEngagementScheduler,
+  getEngagement, isManager, savePoll, buildPollResult, runTick, initEngagementScheduler,
 };

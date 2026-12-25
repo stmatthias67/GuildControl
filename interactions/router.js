@@ -21,6 +21,7 @@ const embedCommand = require('../commands/embed');
 const casinoCommand = require('../commands/casino');
 const { handleDutyInteraction } = require('../utils/duty');
 const { handleReportInteraction } = require('../utils/reports');
+const { handleGiveawayInteraction } = require('../utils/giveaways');
 const { handleEventButton } = require('../utils/calendar');
 const { handleRequestInteraction } = require('../utils/teamRequests');
 const modlogsCommand = require('../commands/modlogs');
@@ -151,6 +152,12 @@ const ROUTES = [
     matches: (id) => id.startsWith('report_'),
     handle: (interaction) => handleReportInteraction(interaction),
     errorLabel: 'Meldungs-System',
+  },
+  {
+    name: 'giveaway',
+    matches: (id) => id.startsWith('giveaway_'),
+    handle: (interaction) => handleGiveawayInteraction(interaction),
+    errorLabel: 'Giveaways',
   },
   {
     name: 'calendar',

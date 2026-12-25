@@ -56,14 +56,12 @@ module.exports = {
       const targetChannel = interaction.options.getChannel('kanal') ?? interaction.channel;
 
       const cfg = await getEngagement(interaction.guild.id);
-      if (cfg?.enabled) {
-        if (!cfg.polls?.enabled) {
-          return interaction.editReply({ content: '❌ Umfragen sind auf diesem Server deaktiviert.' });
-        }
-        // Ohne ausgewählte Manager-Rollen darf wie bisher jeder Umfragen erstellen.
-        if (cfg.polls.managerRoleIds?.length && !isManager(interaction.member, cfg.polls.managerRoleIds)) {
-          return interaction.editReply({ content: '❌ Du darfst hier keine Umfragen erstellen.' });
-        }
+      if (cfg?.polls?.enabled === false) {
+        return interaction.editReply({ content: '❌ Umfragen sind auf diesem Server deaktiviert.' });
+      }
+      // Ohne ausgewählte Manager-Rollen darf jeder Umfragen erstellen.
+      if (cfg?.polls?.managerRoleIds?.length && !isManager(interaction.member, cfg.polls.managerRoleIds)) {
+        return interaction.editReply({ content: '❌ Du darfst hier keine Umfragen erstellen.' });
       }
 
       // Optionen parsen & validieren
