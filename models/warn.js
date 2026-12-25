@@ -11,9 +11,11 @@ const warnSchema = new mongoose.Schema({
   active:       { type: Boolean, default: true },
   pardonedBy:   { type: String, default: null },
   pardonedAt:   { type: Date, default: null },
-  pardonReason: { type: String, default: "" }
+  pardonReason: { type: String, default: "" },
+  syncPending:  { type: Boolean, default: false } // im Web vergeben, der Bot schickt die DM und prüft die Warn-Stufen
 });
 
 warnSchema.index({ guildId: 1, userId: 1, date: -1 });
+warnSchema.index({ syncPending: 1 }, { partialFilterExpression: { syncPending: true } });
 
 module.exports = mongoose.model("Warn", warnSchema, "warns");

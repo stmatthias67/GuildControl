@@ -124,6 +124,47 @@ assert.strictEqual(lockPlan.find((e) => e.channelId === '13').during.Connect, fa
   await flush(); // nichts doppelt schreiben
   assert.deepStrictEqual(writes.map((w) => [w.filter.userId, w.update.$inc.messages]), [['anna', 2], ['ben', 1]]);
 
-  console.log('✅ Sprache, Zeitzonen, Schutz, Lockdown, Zähler, Einladungen und Wochen-Report rechnen richtig');
+  // ── Moderation ──
+const { parseDuration, formatDuration, UNITS } = require('../utils/duration');
+const { findLevel, nextStep } = require('../utils/moderation');
+assert.strictEqual(parseDuration('1d 12h'), 36 * UNITS.h);
+assert.strictEqual(parseDuration('10'), null);
+assert.strictEqual(formatDuration(36 * UNITS.h), '1d 12h');
+const levels = [{ count: 7, action: 'ban' }, { count: 3, action: 'mute' }];
+assert.strictEqual(findLevel(levels, 2), null);
+assert.strictEqual(findLevel(levels, 3).action, 'mute');
+assert.strictEqual(findLevel(levels, 4), null);
+assert.strictEqual(findLevel(levels, 8).action, 'ban'); // über der höchsten Stufe gilt sie weiter
+assert.strictEqual(findLevel([], 5), null);
+const t0 = Date.now();
+const at = (days) => new Date(t0 + days * UNITS.d);
+assert.strictEqual(nextStep({ type: 'ban', expiresAt: at(-1) }, null, t0), 'end');
+assert.strictEqual(nextStep({ type: 'ban', expiresAt: at(1) }, null, t0), null);
+assert.strictEqual(nextStep({ type: 'mute', expiresAt: at(60), mutedUntil: at(0.5) }, at(0.5), t0), 'renew');
+assert.strictEqual(nextStep({ type: 'mute', expiresAt: at(60), mutedUntil: at(0.5) }, null, t0), 'lifted'); // von Hand aufgehoben
+assert.strictEqual(nextStep({ type: 'mute', expiresAt: at(60), mutedUntil: at(20) }, at(20), t0), null);
+
+// ── Abwesenheit ──
+const { parseDay } = require('../utils/teamRequests');
+const today = new Date('2026-12-25T12:00:00Z');
+assert.strictEqual(parseDay('24.12.', 'Europe/Berlin', new Date('2026-12-20T12:00:00Z')).toISOString(), '2026-12-23T23:00:00.000Z');
+assert.strictEqual(parseDay('02.01.', 'Europe/Berlin', today).toISOString(), '2027-01-01T23:00:00.000Z'); // schon im nächsten Jahr
+assert.strictEqual(parseDay('31.02.2027', 'Europe/Berlin', today), null);
+
+// ── Server-Protokoll ──
+const { describeChanges, permissionDiff, isIgnored, bundle } = require('../utils/serverLog');
+const { EmbedBuilder } = require('discord.js');
+assert.deepStrictEqual(permissionDiff(String(P.KickMembers), String(P.BanMembers)), ['+ Ban Members', '- Kick Members']);
+assert.strictEqual(describeChanges([{ key: 'name', old: 'a', new: 'b' }, { key: 'position', old: 1, new: 2 }]), '**Name**: a → b');
+const log = { ignoreBots: true, ignoredUserIds: ['1'], ignoredChannelIds: ['kat'], ignoredRoleIds: [] };
+assert.ok(isIgnored(log, { user: { id: '2', bot: true } }));
+assert.ok(isIgnored(log, { user: { id: '1' } }));
+assert.ok(isIgnored(log, { user: { id: '2' }, channel: { id: 'c', parentId: 'kat' } })); // ganze Kategorie ausgenommen
+assert.ok(!isIgnored(log, { user: { id: '2' }, channel: { id: 'c', parentId: null } }));
+const small = Array.from({ length: 23 }, () => new EmbedBuilder().setTitle('x'));
+assert.deepStrictEqual(bundle(small).map((m) => m.length), [10, 10, 3]);
+assert.strictEqual(bundle([1, 2, 3].map(() => new EmbedBuilder().setDescription('x'.repeat(3000)))).length, 3); // 6000 Zeichen je Nachricht
+
+console.log('✅ Sprache, Zeitzonen, Schutz, Lockdown, Zähler, Einladungen und Wochen-Report, Moderation und Protokoll rechnen richtig');
   process.exit(0);
 })().catch((err) => { console.error(err); process.exit(1); });

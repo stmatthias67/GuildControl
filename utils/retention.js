@@ -14,6 +14,7 @@ const Ticket = require('../models/Ticket');
 const SupportCase = require('../models/SupportCase');
 const Application = require('../models/Application');
 const Report = require('../models/Report');
+const TeamRequest = require('../models/TeamRequest');
 const InviteJoin = require('../models/InviteJoin');
 const { every } = require('./scheduler');
 const { logCriticalError } = require('./errorLogger');
@@ -37,6 +38,7 @@ const RULES = {
   ],
   reportDays: (guildId, before) => [
     Report.deleteMany({ guildId, status: { $in: ['done', 'rejected'] }, closedAt: { $lt: before } }),
+    TeamRequest.deleteMany({ guildId, status: { $ne: 'open' }, closedAt: { $lt: before } }),
   ],
   changeLogDays: (guildId, before) => [
     // Collection gehört dem Web, der Bot hat kein Modell dafür

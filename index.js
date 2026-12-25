@@ -39,11 +39,14 @@ const { initDailyStats } = require('./utils/dailyStats');
 const { initWeeklyReport } = require('./utils/weeklyReport');
 const { initInvites } = require('./utils/invites');
 const { initReportSync } = require('./utils/reports');
+const { initModeration } = require('./utils/moderation');
+const { initTeamRequests } = require('./utils/teamRequests');
+const { initServerLog } = require('./utils/serverLog');
 const { patchRest, runInGuild, guildIdOf } = require('./utils/guildContext');
 const { localizeCommand } = require('./utils/i18n');
 require('./models/StatsConfig');
 
-const { logCriticalError } = require('./utils/errorLogger');
+const { logCriticalError, logCatch } = require('./utils/errorLogger');
 // ─────────────────────────────────────────────────────────────
 // MongoDB verbinden
 // ─────────────────────────────────────────────────────────────
@@ -123,15 +126,16 @@ const eventsPath = path.join(__dirname, "events");
 if (fs.existsSync(eventsPath)) {
   const eventFiles = fs.readdirSync(eventsPath).filter((f) => f.endsWith(".js"));
   for (const file of eventFiles) {
-    const event = require(path.join(eventsPath, file));
-    if (!event?.name || !event?.execute) {
-      console.warn(`⚠️ ${file} ist kein gültiges Event`);
-      continue;
+    for (const event of [require(path.join(eventsPath, file))].flat()) { // eine Datei darf mehrere Events enthalten
+      if (!event?.name || !event?.execute) {
+        console.warn(`⚠️ ${file} ist kein gültiges Event`);
+        continue;
+      }
+      const run = (...args) => runInGuild(guildIdOf(args), () => event.execute(...args, client));
+      if (event.once) client.once(event.name, run);
+      else client.on(event.name, run);
+      console.log(`📡 [EVT] ${event.name} geladen`);
     }
-    const run = (...args) => runInGuild(guildIdOf(args), () => event.execute(...args, client));
-    if (event.once) client.once(event.name, run);
-    else client.on(event.name, run);
-    console.log(`📡 [EVT] ${event.name} geladen`);
   }
 }
 
@@ -161,6 +165,9 @@ client.once("ready", async () => {
   initDailyStats();
   initWeeklyReport(client);
   initReportSync(client);
+  initModeration(client);
+  initTeamRequests(client);
+  initServerLog(client);
   initHeartbeat(client).catch((err) => logCriticalError('heartbeat.init', err));
   initInvites(client).catch((err) => logCriticalError('invites.init', err));
   cleanupTempChannels(client).catch((err) => logCriticalError('tempVoice.cleanup', err));
@@ -173,6 +180,11 @@ client.once("ready", async () => {
 client.on("interactionCreate", (interaction) => runInGuild(interaction.guildId, () => handleInteraction(interaction)));
 
 async function handleInteraction(interaction) {
+  if (interaction.isAutocomplete()) {
+    await client.commands.get(interaction.commandName)?.autocomplete?.(interaction).catch(logCatch('autocomplete'));
+    return;
+  }
+
   // ── Slash Commands ──────────────────────────────────────────────────────────
   if (interaction.isCommand()) { // auch „Nachricht melden“ im Rechtsklick-Menü
     console.log("➡️ Command bekommen:", interaction.commandName);

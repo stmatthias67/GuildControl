@@ -20,6 +20,8 @@ const suggestCommand = require('../commands/suggest');
 const embedCommand = require('../commands/embed');
 const casinoCommand = require('../commands/casino');
 const { handleReportInteraction } = require('../utils/reports');
+const { handleRequestInteraction } = require('../utils/teamRequests');
+const modlogsCommand = require('../commands/modlogs');
 
 const { logCriticalError } = require('../utils/errorLogger');
 // ---------------------------------------------------------------------------
@@ -173,6 +175,18 @@ const ROUTES = [
     matches: (id) => id.startsWith('report_'),
     handle: (interaction) => handleReportInteraction(interaction),
     errorLabel: 'Meldungs-System',
+  },
+  {
+    name: 'team-request',
+    matches: (id) => id.startsWith('request_'),
+    handle: (interaction) => handleRequestInteraction(interaction),
+    errorLabel: 'Anliegen-System',
+  },
+  {
+    name: 'modlogs',
+    matches: (id) => id.startsWith('modlogs_'),
+    handle: (interaction) => modlogsCommand.handleInteraction(interaction),
+    errorLabel: 'Fall-System',
   },
 ];
 

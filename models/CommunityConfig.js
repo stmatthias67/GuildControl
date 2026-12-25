@@ -1,7 +1,7 @@
 'use strict';
 const { Schema, model } = require('mongoose');
 
-// Meldungen, Einladungs-Tracking und Wochen-Report. Identisch zu lib/models/CommunityConfig.ts im Web-Repo.
+// Kleinere Bereiche, ein Dokument je Server, jeder Bereich mit eigenem Web-Recht. Identisch zu lib/models/CommunityConfig.ts im Web-Repo.
 const CommunityConfigSchema = new Schema({
   guildId: { type: String, required: true, unique: true },
   reports: {
@@ -19,6 +19,62 @@ const CommunityConfigSchema = new Schema({
     weekday: { type: Number, default: 1, min: 0, max: 6 }, // 0 = Sonntag
     hour: { type: Number, default: 9, min: 0, max: 23 },
     lastSentAt: { type: Date, default: null }, // schreibt nur der Bot
+  },
+  moderation: {
+    logChannelId: { type: String, default: null },
+    warnLevels: {
+      type: [{ _id: false, count: Number, action: { type: String, enum: ['mute', 'kick', 'ban'] }, minutes: { type: Number, default: 60 } }],
+      default: [],
+    },
+    warnExpireDays: { type: Number, default: 0 }, // 0 = nie
+    reasons: { type: [String], default: [] },
+    defaultReason: { type: String, default: '' },
+    dm: {
+      warn: { type: Boolean, default: true },
+      mute: { type: Boolean, default: true },
+      kick: { type: Boolean, default: true },
+      ban: { type: Boolean, default: true },
+      showModerator: { type: Boolean, default: false },
+    },
+    protectedRoleIds: { type: [String], default: [] }, // vor jeder Aktion geschützt
+    noWarnRoleIds: { type: [String], default: [] },
+    noMuteRoleIds: { type: [String], default: [] },
+    noKickRoleIds: { type: [String], default: [] },
+    noBanRoleIds: { type: [String], default: [] },
+    trackManual: { type: Boolean, default: true }, // von Hand in Discord gemachte Aktionen werden zum Fall
+  },
+  appeals: {
+    enabled: { type: Boolean, default: false },
+    channelId: { type: String, default: null },
+  },
+  feedback: { // Kummerkasten
+    enabled: { type: Boolean, default: false },
+    channelId: { type: String, default: null },
+    roleIds: { type: [String], default: [] }, // wer schreiben darf, leer = alle
+    categories: { type: [String], default: [] },
+    blockedUserIds: { type: [String], default: [] },
+  },
+  absences: {
+    enabled: { type: Boolean, default: false },
+    channelId: { type: String, default: null },
+    roleIds: { type: [String], default: [] }, // wer sich abmelden darf, leer = alle
+    absentRoleId: { type: String, default: null }, // Rolle während der Abwesenheit
+    maxDays: { type: Number, default: 0 }, // 0 = keine Grenze
+  },
+  serverLog: {
+    enabled: { type: Boolean, default: false },
+    mode: { type: String, enum: ['channel', 'forum'], default: 'channel' },
+    channelId: { type: String, default: null },
+    categories: Object.fromEntries(['server', 'channels', 'roles', 'members', 'moderation', 'messages', 'voice', 'invites'].map((c) => [c, {
+      enabled: { type: Boolean, default: true },
+      channelId: { type: String, default: null }, // eigenes Ziel, leer = der gemeinsame Channel
+    }])),
+    ignoredChannelIds: { type: [String], default: [] },
+    ignoredRoleIds: { type: [String], default: [] },
+    ignoredUserIds: { type: [String], default: [] },
+    ignoreBots: { type: Boolean, default: true },
+    testRequested: { type: Boolean, default: false }, // Test-Eintrag aus dem Dashboard
+    threads: { type: Object, default: {} }, // Forum-Posts je Kategorie, schreibt nur der Bot
   },
 }, { timestamps: true });
 
