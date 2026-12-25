@@ -23,12 +23,42 @@ const VoiceConfigSchema = new Schema({
 
   // Rollen-Keys aus GuildConfig.roles, die bei Beitritt innerhalb der Supportzeit benachrichtigt werden
   notifyRoleKeys: { type: [String], default: [] },
+  notifyRoleIds: { type: [String], default: [] }, // beliebige weitere Rollen
+  teamRoleIds: { type: [String], default: [] }, // Support-Team (Dienst, /support), leer = die benachrichtigten Rollen
 
   // Text-Channel, in dem die Benachrichtigung an Support-Rollen gepostet wird
   notifyChannelId: { type: String, default: null },
 
   // Kategorie, in der pro Support-Fall ein eigener Voice-Channel erstellt wird
   supportCaseCategoryId: { type: String, default: null },
+
+  // Weitere Warteräume, z. B. für Bewerbungen. Leere Felder = wie der Haupt-Warteraum
+  waitingRooms: {
+    type: [{
+      _id: false,
+      id: { type: String, required: true },
+      name: { type: String, default: '' },
+      channelId: { type: String, default: null },
+      notifyRoleIds: { type: [String], default: [] },
+      notifyChannelId: { type: String, default: null },
+      categoryId: { type: String, default: null },
+      loop: { type: String, default: null }, // VoiceSound._id
+    }],
+    default: [],
+  },
+
+  // ── Dienst und Bewertung ───────────────────────────────────────────────────
+  duty: {
+    enabled: { type: Boolean, default: false },
+    roleId: { type: String, default: null }, // Rolle während des Dienstes
+    onlyOnDuty: { type: Boolean, default: false }, // nur Leute im Dienst rufen
+    channelId: { type: String, default: null }, // Panel zum An- und Abmelden
+    maxHours: { type: Number, default: 12, min: 0 }, // danach automatisch abmelden, 0 = nie
+  },
+  rating: {
+    enabled: { type: Boolean, default: false },
+    channelId: { type: String, default: null }, // öffentlich zeigen, leer = nur im Dashboard
+  },
 
   // ── Create Channel ─────────────────────────────────────────────────────────
   // Wer diesem Channel beitritt, bekommt einen eigenen Voice-Channel
@@ -50,6 +80,13 @@ const VoiceConfigSchema = new Schema({
       { dayOfWeek: 5, startMinute: 600, endMinute: 1320 }, // Freitag
       { dayOfWeek: 6, startMinute: 600, endMinute: 1320 }, // Samstag
     ]),
+  },
+
+  // Eigene Sounds (VoiceSound._id), leer = die mitgelieferten Dateien darunter
+  sounds: {
+    inside: { type: String, default: null },
+    outside: { type: String, default: null },
+    loop: { type: String, default: null },
   },
 
   // ── Sounds ───────────────────────────────────────────────────────────────

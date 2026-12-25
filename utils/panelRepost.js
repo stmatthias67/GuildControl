@@ -24,6 +24,8 @@ const {
 const TicketConfig = require('../models/TicketConfig');
 const ApplicationConfig = require('../models/ApplicationConfig');
 const SecurityConfig = require('../models/SecurityConfig');
+const VoiceConfig = require('../models/VoiceConfig');
+const { buildDutyPanel } = require('./duty');
 const { logCatch } = require('./errorLogger');
 
 /** Das Haupt-Panel im Erstell-Channel, mit allen Kategorien. */
@@ -200,7 +202,22 @@ async function repostVerifyPanel(client, guildId) {
   return { channelId: channel.id, messageId: sent.id };
 }
 
+/** Postet das Dienst-Panel im eingestellten Channel, das alte (unter den letzten 50 Nachrichten) verschwindet. */
+async function repostDutyPanel(client, guildId) {
+  const cfg = await VoiceConfig.findOne({ guildId });
+  if (!cfg?.duty.enabled || !cfg.duty.channelId) throw new Error('Dienst-Modus oder Channel ist nicht eingestellt');
+  const channel = await client.channels.fetch(cfg.duty.channelId);
+  if (channel?.guildId !== guildId) throw new Error('Channel für das Dienst-Panel nicht gefunden');
+  const recent = await channel.messages.fetch({ limit: 50 });
+  for (const m of recent.values()) {
+    if (m.author.id === client.user.id && m.components.some((row) => row.components?.some((c) => c.customId === 'duty_on'))) await m.delete().catch(logCatch('panelRepost.delete'));
+  }
+  const sent = await channel.send(buildDutyPanel());
+  return { channelId: channel.id, messageId: sent.id };
+}
+
 module.exports = {
+  repostDutyPanel,
   repostTicketPanel,
   repostApplicationForm,
   repostVerifyPanel,

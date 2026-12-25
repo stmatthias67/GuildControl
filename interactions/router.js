@@ -19,6 +19,7 @@ const supportCaseHandler = require('./supportCaseHandler');
 const suggestCommand = require('../commands/suggest');
 const embedCommand = require('../commands/embed');
 const casinoCommand = require('../commands/casino');
+const { handleDutyInteraction } = require('../utils/duty');
 const { handleReportInteraction } = require('../utils/reports');
 const { handleRequestInteraction } = require('../utils/teamRequests');
 const modlogsCommand = require('../commands/modlogs');
@@ -81,47 +82,6 @@ async function handleApplicationLiveInteraction(interaction) {
 }
 
 // ---------------------------------------------------------------------------
-// Support-Case-System: Routing-Helper (unverändert aus index.js übernommen)
-// ---------------------------------------------------------------------------
-
-async function handleSupportCaseRouting(interaction) {
-  const id = interaction.customId;
-
-  if (interaction.isModalSubmit()) {
-    const closeMatch = id.match(/^supportcase-modal-close-(.+)$/);
-    if (closeMatch) return supportCaseHandler.handleCloseModalSubmit(interaction, closeMatch[1]);
-
-    const cancelMatch = id.match(/^supportcase-modal-cancelreason-(.+)$/);
-    if (cancelMatch) return supportCaseHandler.handleCancelReasonModalSubmit(interaction, cancelMatch[1]);
-    return;
-  }
-
-  if (interaction.isStringSelectMenu()) {
-    const cancelSelectMatch = id.match(/^supportcase-cancelreasonselect-(.+)$/);
-    if (cancelSelectMatch) return supportCaseHandler.handleCancelReasonSelect(interaction, cancelSelectMatch[1]);
-
-    const callRoleSelectMatch = id.match(/^supportcase-callroleselect-(.+)$/);
-    if (callRoleSelectMatch) return supportCaseHandler.handleCallRoleSelect(interaction, callRoleSelectMatch[1]);
-    return;
-  }
-
-  const claimMatch = id.match(/^supportcase-claim-(.+)$/);
-  if (claimMatch) return supportCaseHandler.handleClaimCase(interaction, claimMatch[1]);
-
-  const closeMatch = id.match(/^supportcase-close-(.+)$/);
-  if (closeMatch) return supportCaseHandler.handlePanelClose(interaction, closeMatch[1]);
-
-  const cancelMatch = id.match(/^supportcase-cancel-(.+)$/);
-  if (cancelMatch) return supportCaseHandler.handlePanelCancel(interaction, cancelMatch[1]);
-
-  const escalateMatch = id.match(/^supportcase-escalate-(.+)$/);
-  if (escalateMatch) return supportCaseHandler.handleEscalate(interaction, escalateMatch[1]);
-
-  const callroleMatch = id.match(/^supportcase-callrole-(.+)$/);
-  if (callroleMatch) return supportCaseHandler.handleCallSpecificRole(interaction, callroleMatch[1]);
-}
-
-// ---------------------------------------------------------------------------
 // Zentrale Routing-Tabelle
 // ---------------------------------------------------------------------------
 // Reihenfolge ist relevant: exakte Matches vor Präfix-Matches mit Überlappung.
@@ -149,8 +109,14 @@ const ROUTES = [
   {
     name: 'support-case',
     matches: (id) => id.startsWith('supportcase-'),
-    handle: (interaction) => handleSupportCaseRouting(interaction),
+    handle: (interaction) => supportCaseHandler.execute(interaction),
     errorLabel: 'Support-System',
+  },
+  {
+    name: 'duty',
+    matches: (id) => id.startsWith('duty_'),
+    handle: (interaction) => handleDutyInteraction(interaction),
+    errorLabel: 'Support-Dienst',
   },
   {
     name: 'suggest',

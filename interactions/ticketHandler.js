@@ -16,7 +16,7 @@ const TicketConfig = require('../models/TicketConfig');
 const { ROLE_DEFINITIONS } = require('../utils/rolePermissions');
 const tickets = require('../utils/ticketManager');
 const { COLORS } = require('../utils/uiTheme');
-const { enterGuild } = require('../utils/guildContext');
+const { rate } = require('../utils/rating');
 const { logCatch } = require('../utils/errorLogger');
 
 // ── Rollen-Hierarchie (höchste zuerst, aus ROLE_DEFINITIONS) ─────────────────
@@ -243,24 +243,6 @@ async function addUser(interaction, channelId) {
   return interaction.editReply({ content: `✅ ${member} wurde hinzugefügt.` });
 }
 
-// ── Bewertung (in der Direktnachricht) ───────────────────────────────────────
-
-async function rate(interaction, ticketId, stars) {
-  const ticket = await Ticket.findOne({ _id: ticketId, userId: interaction.user.id });
-  if (!ticket || ticket.rating.stars) return interaction.reply({ content: '❌ Dieses Ticket hast du schon bewertet.', ephemeral: true });
-  enterGuild(ticket.guildId);
-  if (!interaction.isModalSubmit()) {
-    const cfg = await TicketConfig.findOne({ guildId: ticket.guildId });
-    const label = cfg?.rating.channelId ? 'Kommentar (wird ohne Namen gezeigt)' : 'Kommentar (freiwillig)';
-    return interaction.showModal(new ModalBuilder().setCustomId(`ticket-ratemodal-${ticketId}-${stars}`).setTitle('Bewertung').addLabelComponents(
-      new LabelBuilder().setLabel(label).setTextInputComponent(new TextInputBuilder().setCustomId('comment').setStyle(TextInputStyle.Paragraph).setMaxLength(1000).setRequired(false))));
-  }
-  await interaction.deferUpdate();
-  const guild = interaction.client.guilds.cache.get(ticket.guildId);
-  if (guild) await tickets.saveRating(guild, ticket, Number(stars), interaction.fields.getTextInputValue('comment').trim());
-  return interaction.editReply({ embeds: tickets.note(COLORS.success, `⭐ Danke für deine Bewertung: **${stars}/5**`).embeds, components: [] });
-}
-
 // ── Höheres Team rufen ───────────────────────────────────────────────────────
 
 async function escalate(interaction) {
@@ -332,7 +314,7 @@ const ROUTES = [
   [/^ticket-adduser-(\d+)$/, askUser],
   [/^ticket-adduser-modal-(\d+)$/, addUser],
   [/^ticket-escalate-/, escalate],
-  [/^ticket-rate(?:modal)?-([a-f0-9]{24})-([1-5])$/, rate],
+  [/^ticket-rate(?:modal)?-([a-f0-9]{24})-([1-5])$/, (i, id, stars) => rate(i, 'ticket', id, stars)],
 ];
 
 async function execute(interaction) {

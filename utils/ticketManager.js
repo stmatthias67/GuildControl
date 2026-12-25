@@ -17,6 +17,7 @@ const { COLORS } = require('./uiTheme');
 const { UNITS } = require('./duration');
 const { runInGuild } = require('./guildContext');
 const { every } = require('./scheduler');
+const { askForRating } = require('./rating');
 const { logCatch } = require('./errorLogger');
 
 const JOB_MS = 60_000;
@@ -336,7 +337,9 @@ async function closeTicket(guild, channel, closedBy, answers = []) {
     }).catch(logCatch('ticketManager.log'));
   }
   await disableClaimMessage(guild, cfg?.claimChannelId, channel.id);
-  if (cfg?.rating.enabled) await askForRating(guild, ticket);
+  if (cfg?.rating.enabled) {
+    await askForRating(guild.client, 'ticket', ticket, `Dein Ticket #${padded} auf **${guild.name}** ist geschlossen. Wie zufrieden bist du?`);
+  }
 
   await channel.send(note(COLORS.success, '✅ Ticket wird in 5 Sekunden gelöscht. Das Protokoll ist gespeichert.')).catch(logCatch('ticketManager.send'));
   setTimeout(() => channel.delete('Ticket geschlossen').catch(logCatch('ticketManager.delete')), DELETE_DELAY_MS);
@@ -373,34 +376,6 @@ function closedLogEmbed(ticket) {
     .setColor(COLORS.danger)
     .setTimestamp()
     .setFooter({ text: `Ticket #${pad(ticket.ticketNumber)}` });
-}
-
-// ── Bewertung ────────────────────────────────────────────────────────────────
-
-async function askForRating(guild, ticket) {
-  const user = await guild.client.users.fetch(ticket.userId).catch(logCatch('ticketManager.fetchUser'));
-  const stars = new ActionRowBuilder().addComponents([1, 2, 3, 4, 5].map((n) =>
-    new ButtonBuilder().setCustomId(`ticket-rate-${ticket._id}-${n}`).setLabel(String(n)).setEmoji('⭐').setStyle(ButtonStyle.Secondary)));
-  await user?.send({
-    embeds: [new EmbedBuilder().setColor(COLORS.primary).setTitle('⭐ Wie war die Hilfe?').setDescription(`Dein Ticket #${pad(ticket.ticketNumber)} auf **${guild.name}** ist geschlossen. Wie zufrieden bist du?`)],
-    components: [stars],
-  }).catch(logCatch('ticketManager.ratingDm'));
-}
-
-async function saveRating(guild, ticket, stars, comment) {
-  const saved = await Ticket.updateOne({ _id: ticket._id, 'rating.stars': null }, { $set: { rating: { stars, comment, at: new Date() } } });
-  if (!saved.modifiedCount) return false;
-  const cfg = await TicketConfig.findOne({ guildId: guild.id });
-  await guild.channels.cache.get(cfg?.rating.channelId)?.send({
-    embeds: [new EmbedBuilder()
-      .setColor(COLORS.warning)
-      .setTitle(`${'⭐'.repeat(stars)} ${ticket.categoryLabel}`)
-      .setDescription(comment || 'Ohne Kommentar')
-      .addFields({ name: 'Bearbeitet von', value: ticket.claimedBy ? `<@${ticket.claimedBy}>` : '–', inline: true })
-      .setTimestamp()],
-    allowedMentions: { parse: [] },
-  }).catch(logCatch('ticketManager.ratingPost'));
-  return true;
 }
 
 // ── Erinnern und automatisch schließen ───────────────────────────────────────
@@ -468,5 +443,5 @@ async function handleChannelDelete(channel) {
 
 module.exports = {
   isTeam, categoryOf, findOpen, findObstacle, createTicket, claimTicket, unclaimTicket, forwardTicket, addUserToTicket, removeUserFromTicket,
-  closeTicket, saveRating, alertTeam, trackMessage, handleChannelDelete, initTickets, nextTicketStep, pickAssignee, pad, note, stamp,
+  closeTicket, alertTeam, trackMessage, handleChannelDelete, initTickets, nextTicketStep, pickAssignee, pad, note, stamp,
 };

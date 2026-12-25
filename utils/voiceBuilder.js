@@ -9,6 +9,7 @@ const {
   TextInputBuilder,
   TextInputStyle,
   StringSelectMenuBuilder,
+  LabelBuilder,
 } = require('discord.js');
 
 const { ROLE_DEFINITIONS } = require('./rolePermissions');
@@ -30,10 +31,9 @@ function generateCaseId() {
   return `S-${id}`;
 }
 
-function buildSupportCaseText({ roleIds, userId, caseId, createdAtUnix, claimedBy = null }) {
-  const rolePings = roleIds.map(id => `<@&${id}>`).join(' ');
+function buildSupportCaseText({ mentions, userId, caseId, createdAtUnix, roomName = '', claimedBy = null, left = false }) {
   const lines = [
-    `-# ${rolePings}`,
+    `-# ${mentions.join(' ')}`,
     `## 🆘 Ein neuer Support Fall`,
     '',
     `<@!${userId}> braucht Hilfe!`,
@@ -42,6 +42,8 @@ function buildSupportCaseText({ roleIds, userId, caseId, createdAtUnix, claimedB
     `- 👤 **Nutzer:** <@${userId}>`,
   ];
 
+  if (roomName) lines.push(`- 🚪 **Warteraum:** ${roomName}`);
+  if (left) lines.push('- 🚶 **Hat den Warteraum verlassen**');
   if (claimedBy) {
     lines.push(`- ✅ **Übernommen von:** <@${claimedBy}>`);
   }
@@ -55,7 +57,7 @@ function buildSupportCaseComponents(caseId, claimed = false) {
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`supportcase-claim-${caseId}`)
-        .setLabel(claimed ? 'Bereits übernommen' : 'Fall übernehmen')
+        .setLabel(claimed ? 'Nicht mehr verfügbar' : 'Fall übernehmen')
         .setStyle(claimed ? ButtonStyle.Secondary : ButtonStyle.Success)
         .setEmoji('🙋')
         .setDisabled(claimed),
@@ -87,6 +89,7 @@ function buildSupportPanelComponents(caseId) {
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`supportcase-escalate-${caseId}`).setLabel('Rang höher rufen').setStyle(ButtonStyle.Primary).setEmoji('⬆️'),
     new ButtonBuilder().setCustomId(`supportcase-callrole-${caseId}`).setLabel('Bestimmten Rang rufen').setStyle(ButtonStyle.Secondary).setEmoji('📣'),
+    new ButtonBuilder().setCustomId(`supportcase-note-${caseId}`).setLabel('Notiz').setStyle(ButtonStyle.Secondary).setEmoji('📝'),
   );
 
   return [row1, row2];
@@ -107,6 +110,9 @@ function buildCloseReasonModal(caseId) {
       ),
     );
 }
+
+const buildNoteModal = (caseId) => new ModalBuilder().setCustomId(`supportcase-modal-note-${caseId}`).setTitle('Notiz').addLabelComponents(
+  new LabelBuilder().setLabel('Nur das Team sieht die Notiz').setTextInputComponent(new TextInputBuilder().setCustomId('text').setStyle(TextInputStyle.Paragraph).setMaxLength(1000)));
 
 const CANCEL_REASON_PRESETS = [
   { value: 'mistake', label: 'Aus Versehen erstellt' },
@@ -158,6 +164,7 @@ module.exports = {
   buildSupportPanelEmbed,
   buildSupportPanelComponents,
   buildCloseReasonModal,
+  buildNoteModal,
   CANCEL_REASON_PRESETS,
   buildCancelReasonSelectRow,
   buildCancelReasonCustomModal,

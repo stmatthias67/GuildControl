@@ -26,6 +26,7 @@ const path = require("path");
 const { routeComponentInteraction } = require("./interactions/router");
 const { initApplicationScheduler } = require("./utils/applicationScheduler");
 
+const { initDuty } = require('./utils/duty');
 const { initStatsUpdater } = require('./utils/statsUpdater');
 const { startWebhookServer } = require('./utils/webhookServer');
 const { initEngagementScheduler } = require('./utils/engagement');
@@ -168,6 +169,7 @@ client.once("ready", async () => {
   initReportSync(client);
   initModeration(client);
   initTeamRequests(client);
+  initDuty(client);
   initServerLog(client);
   initTickets(client).catch((err) => logCriticalError('tickets.init', err));
   initHeartbeat(client).catch((err) => logCriticalError('heartbeat.init', err));

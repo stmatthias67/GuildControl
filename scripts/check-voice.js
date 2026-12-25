@@ -23,6 +23,19 @@ async function main() {
     console.log(`✅ ${name}: ${Math.round(packets / 50)} s`); // 1 Paket = 20 ms
   }
 
+  // Hochgeladener Sound: kaputtes Ende wird ignoriert statt gesendet
+  const packets = [];
+  for await (const p of createResource(Buffer.from([2, 0, 7, 8, 1, 0, 9, 50, 0, 1])).playStream) packets.push([...p]);
+  assert.deepStrictEqual(packets, [[7, 8], [9]]);
+  console.log('✅ Eigene Sounds');
+
+  const VoiceConfig = require('../models/VoiceConfig');
+  const { roomsOf, roomOf } = require('../utils/voiceRooms');
+  const rooms = new VoiceConfig({ guildId: '1', waitingRoomChannelId: '10', notifyChannelId: '11', waitingRooms: [{ id: 'a', channelId: '20' }, { id: 'b' }] });
+  assert.deepStrictEqual(roomsOf(rooms).map((r) => [r.id, r.channelId, r.notifyChannelId]), [['main', '10', '11'], ['a', '20', '11']]);
+  assert.strictEqual(roomOf(rooms, '99'), null);
+  console.log('✅ Warteräume');
+
   const { isWithinSupportWindow } = require('../events/voiceStateUpdate');
   const config = { supportWindows: [{ dayOfWeek: 1, startMinute: 600, endMinute: 1320 }] }; // Montag 10–22 Uhr
   const within = iso => isWithinSupportWindow(config, 'Europe/Berlin', new Date(iso));

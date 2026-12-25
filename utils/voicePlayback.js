@@ -9,7 +9,9 @@ try {
 
 const fs = require('fs');
 const path = require('path');
-const { logCriticalError } = require('./errorLogger');
+const { Readable } = require('stream');
+const VoiceSound = require('../models/VoiceSound');
+const { logCriticalError, logCatch } = require('./errorLogger');
 
 // Sicherheit: Der Sound-Pfad kommt aus der DB (vom Web gesetzt) und geht an ffmpeg.
 // Erlaubt sind nur "<name>" oder "assets/sounds/<name>" mit festem Muster, keine URLs/Pfade.
@@ -44,8 +46,21 @@ function safeSoundPath(value, slot) {
   return toSafePath(DEFAULT_SOUNDS[slot]);
 }
 
-function createResource(absolutePath) {
+/** Hochgeladener Sound: je Opus-Paket zwei Bytes Länge und die Daten (siehe models/VoiceSound.js). */
+function* readPackets(buffer) {
+  for (let at = 0; at + 2 <= buffer.length;) {
+    const size = buffer.readUInt16LE(at);
+    if (!size || at + 2 + size > buffer.length) return;
+    yield buffer.subarray(at + 2, at + 2 + size);
+    at += 2 + size;
+  }
+}
+
+/** @param source absoluter Pfad oder die Pakete eines hochgeladenen Sounds */
+function createResource(source) {
   const { createAudioResource, StreamType } = voiceLib;
+  if (Buffer.isBuffer(source)) return createAudioResource(Readable.from(readPackets(source), { objectMode: true }), { inputType: StreamType.Opus });
+  const absolutePath = source;
   // Gleichnamige .opus-Datei bevorzugen: läuft ohne ffmpeg. Wird die .mp3 ersetzt, muss die .opus neu erzeugt werden.
   const opusPath = absolutePath.replace(/\.[^.]+$/, '.opus');
   if (!fs.existsSync(opusPath)) return createAudioResource(absolutePath);
@@ -79,17 +94,18 @@ function playOnce(player, absolutePath) {
   });
 }
 
-// Verbindet sich einmalig und spielt: intro -> loopFile x loopCount -> outro, dann trennt die Verbindung.
-async function playSequenceInChannel(channel, { intro, loopFile, loopCount = 1, outro }) {
-  return playResolved(channel, {
-    intro: safeSoundPath(intro, 'inside'),
-    loopFile: safeSoundPath(loopFile, 'loop'),
-    loopCount,
-    outro: safeSoundPath(outro, 'inside'),
-  });
+/** Eigener Sound aus dem Dashboard, sonst die mitgelieferte Datei. */
+async function loadSound(guildId, soundId, file, slot) {
+  const own = soundId && await VoiceSound.findOne({ _id: soundId, guildId }).catch(logCatch('voicePlayback.sound'));
+  return own?.packets ?? safeSoundPath(file, slot);
 }
 
-// Erwartet bereits über safeSoundPath geprüfte absolute Pfade (oder null).
+// Verbindet sich einmalig und spielt: intro -> loopFile x loopCount -> outro, dann trennt die Verbindung.
+async function playSequenceInChannel(channel, { intro, loopFile, loopCount = 1, outro }) {
+  return playResolved(channel, { intro, loopFile, loopCount, outro });
+}
+
+// Erwartet Sounds aus loadSound (geprüfter Pfad, Opus-Pakete oder null).
 async function playResolved(channel, { intro, loopFile, loopCount, outro }) {
   if (!voiceLib) {
     console.warn('[voicePlayback] Wiedergabe übersprungen – @discordjs/voice fehlt.');
@@ -147,14 +163,15 @@ async function playResolved(channel, { intro, loopFile, loopCount, outro }) {
   }
 }
 
-// Beendet die laufende Wiedergabe und verlässt den Channel
-function stopPlayback(guildId) {
-  voiceLib?.getVoiceConnection(guildId)?.destroy();
+// Beendet die laufende Wiedergabe in diesem Channel und verlässt ihn
+function stopPlayback(guildId, channelId) {
+  const connection = voiceLib?.getVoiceConnection(guildId);
+  if (connection?.joinConfig.channelId === channelId) connection.destroy();
 }
 
 // Beibehalten für Fälle, in denen nur EIN Sound gebraucht wird (z.B. außerhalb der Zeiten)
-async function playSoundInChannel(channel, soundFilePath) {
-  return playResolved(channel, { intro: safeSoundPath(soundFilePath, 'outside'), loopFile: null, loopCount: 0, outro: null });
+async function playSoundInChannel(channel, sound) {
+  return playResolved(channel, { intro: sound, loopFile: null, loopCount: 0, outro: null });
 }
 
 module.exports = {
@@ -162,5 +179,6 @@ module.exports = {
   playSequenceInChannel,
   stopPlayback,
   createResource,
+  loadSound,
   safeSoundPath,
 };

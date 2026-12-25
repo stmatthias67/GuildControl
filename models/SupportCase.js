@@ -23,6 +23,15 @@ const SupportCaseSchema = new Schema({
   closeReason:    { type: String, default: null },
   cancelReason:   { type: String, default: null },
 
+  roomName: { type: String, default: '' }, // weiterer Warteraum, leer = Haupt-Warteraum
+  waitingChannelId: { type: String, default: null },
+  notes: { type: [{ _id: false, by: String, text: String, at: Date }], default: [] }, // nur fürs Team
+  rating: {
+    stars: { type: Number, default: null, min: 1, max: 5 },
+    comment: { type: String, default: '' },
+    at: { type: Date, default: null },
+  },
+
   escalatedToRoleKey: { type: String, default: null }, // zuletzt gerufene Rolle (für Anzeige im Panel)
 
   createdAt: { type: Date, default: Date.now },

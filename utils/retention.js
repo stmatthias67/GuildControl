@@ -13,6 +13,7 @@ const Warn = require('../models/warn');
 const Ticket = require('../models/Ticket');
 const TicketTranscript = require('../models/TicketTranscript');
 const SupportCase = require('../models/SupportCase');
+const DutyShift = require('../models/DutyShift');
 const Application = require('../models/Application');
 const Report = require('../models/Report');
 const TeamRequest = require('../models/TeamRequest');
@@ -33,6 +34,7 @@ const RULES = {
   ticketDays: (guildId, before) => [
     Ticket.deleteMany({ guildId, status: 'closed', closedAt: { $lt: before } }),
     TicketTranscript.deleteMany({ guildId, createdAt: { $lt: before } }),
+    DutyShift.deleteMany({ guildId, endedAt: { $ne: null, $lt: before } }),
     SupportCase.deleteMany({ guildId, status: { $in: ['closed', 'cancelled'] }, createdAt: { $lt: before } }),
   ],
   applicationDays: (guildId, before) => [
